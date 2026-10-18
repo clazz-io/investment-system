@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "single_stock_active_limit": "0.08",
+  "industry_active_limit": "0.20",
+  "industry_chain_active_limit": "0.25",
+  "profit_driver_active_limit": "0.30",
+  "profit_driver_absolute_limit": "0.35",
+  "cash_target_min": "0.10",
+  "cash_red_min": "0.05",
+  "stock_to_nav_red_max": "1.10"
+}

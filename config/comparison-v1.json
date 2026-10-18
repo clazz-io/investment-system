@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "watchlist_max_age_days": 7,
+  "reconciliation_tolerance_cny": "1.00",
+  "commission_rate": "0.00025",
+  "minimum_commission": "5.00",
+  "stamp_duty_rate": "0.0005",
+  "slippage_bps": "5",
+  "financing_daily_rate": null,
+  "main_board_limit_pct": "0.10",
+  "growth_board_limit_pct": "0.20",
+  "beijing_limit_pct": "0.30",
+  "attribution_tolerance_cny": "1.00",
+  "evidence_completeness_min": "0.80"
+}

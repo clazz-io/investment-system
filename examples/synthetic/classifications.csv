@@ -1,0 +1,3 @@
+symbol,valid_from,valid_to,stock_type,framework_bucket,industry,industry_chain,profit_driver,trade_risk,verification_status,source
+000001,2026-01-02,,value,cash_flow,synthetic-industry-a,synthetic-chain-a,synthetic-driver-a,low,verified,synthetic
+600001,2026-01-02,,growth,true_growth,synthetic-industry-b,synthetic-chain-b,synthetic-driver-b,low,verified,synthetic

@@ -1,0 +1,28 @@
+name: Test and portability
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.12', '3.13']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install the package
+        run: python -m pip install .
+      - name: Unit and repository tests
+        run: python -m unittest discover -s tests -v
+      - name: Synthetic end-to-end run
+        run: python scripts/demo.py
+      - name: Check tracked publication content
+        run: python scripts/check_repository.py

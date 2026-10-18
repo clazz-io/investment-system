@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "evidence_completeness_min": "0.80",
+  "minimum_closed_trades_for_trade_stats": 10,
+  "process": {
+    "account_permission": "15",
+    "portfolio_limits": "10",
+    "four_gates_and_logic": "10",
+    "exit_and_risk_plan": "10",
+    "behavioral_discipline": "5"
+  },
+  "risk": {
+    "cash_and_leverage": "10",
+    "concentration": "10",
+    "stress_and_open_risk": "5",
+    "drawdown_response": "5"
+  },
+  "execution": {
+    "plan_adherence": "8",
+    "timing_protocol": "4",
+    "feasibility_and_costs": "4",
+    "debt_and_cash_flow": "4"
+  },
+  "caps": {
+    "missing_pretrade_card_process": "25",
+    "account_red_financing_total": "40",
+    "any_red_violation_total": "60",
+    "incomplete_daily_plan_total": "80"
+  }
+}
