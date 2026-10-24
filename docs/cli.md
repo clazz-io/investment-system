@@ -15,8 +15,13 @@
 - 冻结股票池、盘后决策、纪律评分和受控规则实验。
 - 完整5/10/20日窗口事件研究。
 - CSV、JSON、Markdown审计报告。
+- schema v3：交易日历、审计哈希链、作业与文档表；版本化迁移（v2 升级前自动备份）。
+- schema v4 / 决策支持 P0：板块六状态机、五维评分、证据卡、推理运行与判断登记
+  （`import-sectors` / `analyze-sectors`），见下文「板块状态分析」。
+- 应用服务层（`src/investment_ledger/app/`）：字节输入导入、服务器时钟冻结决策、独立证据录入、数据健康与仪表盘读模型。
+- 可选 `[web]` extra：本机只读控制台（`ledger web`），见下文「Web 控制台」。
 
-这是决策实验室，不是下单系统或收益预测器。当前版本不支持实时行情、券商 API、自动下单、自动财务/估值抓取和 Web 前端。
+这是决策实验室，不是下单系统或收益预测器。当前版本不支持实时行情、券商 API、自动下单、自动财务/估值抓取。Web 控制台是只读仪表盘，不含写操作与实时行情。
 
 ## 运行环境
 
@@ -33,6 +38,32 @@ export LEDGER_DB=data/private/ledger.sqlite3
 ```bash
 $PYTHON -m investment_ledger --help
 ```
+
+## 行业模板查询
+
+行业模板是点时分类后的证据契约。它根据行业别名和 `stock_type` 返回需要核查的行业前景、个股经营质量、风险项和估值模型候选；它不抓取行情、不计算 PE/PB/PEG、不判断行业强弱，也不产生买入或仓位许可。
+
+该命令不需要 `--db`，可以在没有实盘数据的环境运行：
+
+```bash
+$PYTHON -m investment_ledger industry-profile --list --json
+$PYTHON -m investment_ledger industry-profile \
+  --industry AI --stock-type growth --json
+```
+
+查询结果包含 `status`、`reason_codes`、`profile_id`、
+`valuation_candidates`、`required_evidence`、`template_version` 和
+`template_sha256`。六个首批模板及别名保存在
+[`config/industry-profiles-v1.json`](../config/industry-profiles-v1.json)。
+若行业未知或行业模板与股票分类不兼容，命令返回 JSON 错误载荷并以非零状态退出；系统不会静默选择相近行业模板。
+
+```bash
+$PYTHON -m investment_ledger industry-profile \
+  --industry 银行 --stock-type growth --json
+# status: incompatible_stock_type；不能进入估值候选
+```
+
+模板输出的“行业前景强”不等于“个股基本面强”，估值候选也不等于最终估值模型。仍须完成实时数据核查、历史分位、三情景和现有交易闸口。
 
 ## 标准流程
 
@@ -255,6 +286,60 @@ $PYTHON -m investment_ledger validate --json --db "$LEDGER_DB"
 PYTHONPATH=src $PYTHON -m unittest discover -s tests -v
 $PYTHON -m investment_ledger validate --db "$LEDGER_DB"
 ```
+
+## 板块状态分析（决策支持 P0）
+
+按 [板块状态判定协议](../framework/Investment-System/decision/regime-triggers.md) 与
+[决策支持系统设计](decision-support-design.md) P0 实现。每个板块每日收盘只输出一个
+六状态结论（主升/高位分歧/退潮确认/底部观察/反转试错/反转确认），五维分数
+（相对强弱/宽度/龙头/资金成交/基本面）中前四维由 `market_prices` 计算，基本面必须
+人工输入（缺数据不是 1 分）；关键数据缺失阻断主升与反转确认，但永不单独触发退潮。
+
+```bash
+# 1. 注册板块与成员（成员的行情先经 import-prices 导入）
+$PYTHON -m investment_ledger import-sectors --db "$LEDGER_DB" \
+  --sectors sectors.csv --members members.csv \
+  --taxonomy-version v1 --source manual --valid-from 2026-01-01
+
+# 2. 每日收盘后运行（fundamentals 为人工 JSON：{"sector_id": 0|1|2}）
+echo '{"semiconductor": 1}' > fundamentals.json
+$PYTHON -m investment_ledger analyze-sectors --db "$LEDGER_DB" \
+  --as-of 2026-10-16 --fundamentals fundamentals.json
+# 周复盘升级反转确认→主升时加 --weekly-review
+```
+
+- sectors.csv 列：`sector_id,name,parent_id,benchmark_id,description`；members.csv 列：
+  `sector_id,symbol,name,weight`。基准是成员列表形式的板块（等权），首次建卡固定，
+  中途换基准会被拒绝并要求新建证据卡。
+- 每次运行写入 `analysis_sector_states`（含 streaks/证据/缺失/inputs_hash）、
+  `analysis_inference_runs`（可回放）与 `decision_snapshots`（scope=sector 的证据，
+  进入决策上下文）；全部操作进审计哈希链。
+- 资金成交维度为成交量代理（5 日/20 日均量比）；无 ETF 申赎数据时该维度上限 1 分，
+  证据中记录 `volume_proxy_no_etf_flow_data`。
+- `ledger web` 的「板块板」页面与 `/api/v1/sectors` 提供只读视图。
+
+## Web 控制台
+
+可选组件，核心包不安装任何第三方依赖；安装后可启动本机只读控制台：
+
+```bash
+python -m pip install -e '.[web]'
+ledger web --db "$LEDGER_DB" --host 127.0.0.1 --port 8787
+```
+
+- 首次启动在数据库同目录生成权限 0600 的 `web-token` 文件，登录时使用其中的一次性
+  bootstrap token；`--rotate-token` 轮换。
+- 默认只绑 loopback；绑定非 loopback 必须显式 `--allow-remote` 并由反向代理/隧道终止
+  TLS，不要直接暴露到公网。
+- 页面：今日（数据健康 + 权限结论 + 待办 + 持仓）、数据健康、组合与风险；金额一律
+  十进制字符串，缺失状态显式渲染，不做第二套计算。
+- API（`/api/v1`，会话 + CSRF）：`meta`、`dashboard`、`data-health`、
+  `accounts/{ref}/positions`、`accounts/{ref}/risk`、`validation`、`audit`、
+  `audit/verify`；`{ref}` 是 `acc_<hash8>` 不透明引用，不是券商账号。
+- `--demo-db` 在每页顶部固定显示 SYNTHETIC 横幅；`--read-only` 预留给后续写入口的
+  只读部署。`/healthz` 无需登录，供运维探活。
+- 远程访问推荐 Tailscale/WireGuard 或 SSH 隧道 + 反代 TLS，参见
+  [Web 端设计](web-design.md) §12。
 
 ## 数据边界
 

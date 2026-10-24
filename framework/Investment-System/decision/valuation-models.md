@@ -13,6 +13,8 @@ related: "[stock-analysis-protocol](stock-analysis-protocol.md), [stock-checklis
 
 > 本文件是个股估值方法的唯一入口。先完成股票分类；触发时完成 [价值链控制力与依赖评分卡](value-chain-scorecard.md)；再选择估值模型。任何估值指标都不能跨类型直接套用。
 
+行业层的证据清单见仓库的[行业模板注册表](../../../config/industry-profiles-v1.json)。行业模板只提供行业前景、个股经营指标、风险项和估值候选；候选模型必须结合个股点时分类、实时数据、历史分位和三情景重新确认，不能替代本文件的估值闸口。
+
 ## 一、共同前置条件
 
 任何“便宜 / 合理 / 偏贵 / 极贵”结论都必须具备：
