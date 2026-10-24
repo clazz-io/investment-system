@@ -1,0 +1,84 @@
+{
+  "schema_version": "1",
+  "transforms": [
+    {
+      "transform_id": "spread:US_10Y:US_2Y",
+      "transform_type": "spread",
+      "input_series_ids": ["US_10Y", "US_2Y"],
+      "parameters": {},
+      "version": "1"
+    },
+    {
+      "transform_id": "real:US_10Y:US_10Y_BREAKEVEN",
+      "transform_type": "real",
+      "input_series_ids": ["US_10Y", "US_10Y_BREAKEVEN"],
+      "parameters": {},
+      "version": "1"
+    },
+    {
+      "transform_id": "level:US_HY_OAS",
+      "transform_type": "level",
+      "input_series_ids": ["US_HY_OAS"],
+      "parameters": {},
+      "version": "1"
+    }
+  ],
+  "features": [
+    {
+      "feature_id": "US_10Y_2S10S",
+      "transform_id": "spread:US_10Y:US_2Y",
+      "direction": "higher_is_up",
+      "min_samples": 1,
+      "version": "1"
+    },
+    {
+      "feature_id": "US_10Y_REAL_YIELD_FEATURE",
+      "transform_id": "real:US_10Y:US_10Y_BREAKEVEN",
+      "direction": "higher_is_up",
+      "min_samples": 1,
+      "version": "1"
+    },
+    {
+      "feature_id": "US_HY_OAS_LEVEL",
+      "transform_id": "level:US_HY_OAS",
+      "direction": "higher_is_up",
+      "min_samples": 1,
+      "version": "1"
+    }
+  ],
+  "composites": [
+    {
+      "composite_id": "GLOBAL_RATES_COMPOSITE",
+      "name": "Global rates pressure",
+      "method": "weighted_zscore",
+      "components": [
+        {"feature_id": "US_10Y_2S10S", "weight": "1"},
+        {"feature_id": "US_10Y_REAL_YIELD_FEATURE", "weight": "0"}
+      ],
+      "missing_policy": "fail",
+      "version": "1"
+    },
+    {
+      "composite_id": "GLOBAL_RATES_COMPOSITE_RENORM",
+      "name": "Global rates pressure with explicit renormalization",
+      "method": "weighted_zscore",
+      "components": [
+        {"feature_id": "US_10Y_2S10S", "weight": "1"},
+        {"feature_id": "US_HY_OAS_LEVEL", "weight": "1"}
+      ],
+      "missing_policy": "renormalize",
+      "version": "1"
+    },
+    {
+      "composite_id": "GLOBAL_RATES_COMPOSITE_FAIL",
+      "name": "Global rates pressure with missing-data gate",
+      "method": "weighted_zscore",
+      "components": [
+        {"feature_id": "US_10Y_2S10S", "weight": "1"},
+        {"feature_id": "US_HY_OAS_LEVEL", "weight": "1"}
+      ],
+      "missing_policy": "fail",
+      "version": "1"
+    }
+  ]
+}
