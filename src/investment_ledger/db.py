@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
+from typing import Iterator
+
+from .ids import sha256_bytes
+from .locks import exclusive_lock
 
 
-SCHEMA_VERSION = "2"
+SCHEMA_VERSION = "5"
+
+LEGACY_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4"})
+_LOCK_TIMEOUT_SECONDS = 30.0
 
 REQUIRED_TABLES = {
     "accounts",
@@ -40,6 +50,44 @@ COMPARISON_TABLES = frozenset({
 })
 
 REQUIRED_TABLES = REQUIRED_TABLES | COMPARISON_TABLES
+
+WEB_TABLES = frozenset({
+    "schema_migrations",
+    "exchange_calendar",
+    "ingest_uploads",
+    "job_runs",
+    "audit_log",
+    "documents",
+    "report_artifacts",
+    "active_rules",
+    "api_tokens",
+})
+
+ANALYSIS_TABLES = frozenset({
+    "analysis_sectors",
+    "analysis_sector_members",
+    "analysis_sector_states",
+    "analysis_inference_runs",
+    "analysis_weight_sets",
+    "analysis_calls",
+})
+
+MACRO_TABLES = frozenset({
+    "analysis_series",
+    "analysis_observations",
+    "analysis_releases",
+    "analysis_transforms",
+    "analysis_features",
+    "analysis_composites",
+    "analysis_composite_values",
+    "analysis_policy_events",
+    "analysis_transmission_edges",
+    "analysis_scenarios",
+    "analysis_instrument_exposures",
+    "analysis_rule_evaluations",
+})
+
+REQUIRED_TABLES = REQUIRED_TABLES | WEB_TABLES | ANALYSIS_TABLES | MACRO_TABLES
 
 BASE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -462,6 +510,637 @@ CREATE TABLE IF NOT EXISTS rule_experiments (
 """
 
 
+# Schema v3 (web/application layer). Each statement is idempotent so that a
+# partially interrupted migration can be retried safely.
+V3_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        description TEXT NOT NULL,
+        checksum TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS exchange_calendar (
+        exchange TEXT NOT NULL,
+        trade_date TEXT NOT NULL,
+        is_open INTEGER NOT NULL CHECK(is_open IN (0, 1)),
+        session_open_at TEXT,
+        session_close_at TEXT,
+        source TEXT NOT NULL,
+        verification_status TEXT NOT NULL
+            CHECK(verification_status IN ('verified', 'unverified')),
+        PRIMARY KEY(exchange, trade_date)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS ingest_uploads (
+        upload_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        original_name TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        sha256 TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_by TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS job_runs (
+        job_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL
+            CHECK(status IN ('queued', 'running', 'success', 'failed', 'cancelled')),
+        params_json TEXT NOT NULL,
+        result_json TEXT,
+        error_code TEXT,
+        error_detail TEXT,
+        requested_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        started_at TEXT,
+        finished_at TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS audit_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        audit_id TEXT NOT NULL UNIQUE,
+        occurred_at TEXT NOT NULL,
+        actor TEXT NOT NULL,
+        action TEXT NOT NULL,
+        subject_type TEXT NOT NULL,
+        subject_id TEXT,
+        request_id TEXT,
+        detail_json TEXT NOT NULL,
+        prev_hash TEXT NOT NULL,
+        entry_hash TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_audit_log_occurred_at
+        ON audit_log(occurred_at);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS documents (
+        document_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        document_key TEXT NOT NULL,
+        version INTEGER NOT NULL,
+        content_markdown TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        subject_type TEXT,
+        subject_id TEXT,
+        supersedes_document_id TEXT REFERENCES documents(document_id),
+        UNIQUE(kind, document_key, version),
+        UNIQUE(kind, document_key, content_sha256)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_documents_subject
+        ON documents(subject_type, subject_id);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS report_artifacts (
+        artifact_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        run_id TEXT,
+        file_name TEXT NOT NULL,
+        relative_path TEXT NOT NULL,
+        sha256 TEXT NOT NULL,
+        size_bytes INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        UNIQUE(kind, run_id, file_name, sha256)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS active_rules (
+        scope TEXT PRIMARY KEY,
+        rule_id TEXT NOT NULL,
+        activated_at TEXT NOT NULL,
+        activated_by TEXT NOT NULL,
+        note TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS api_tokens (
+        token_id TEXT PRIMARY KEY,
+        label TEXT NOT NULL,
+        token_sha256 TEXT NOT NULL UNIQUE,
+        created_at TEXT NOT NULL,
+        last_used_at TEXT,
+        revoked_at TEXT
+    );
+    """,
+)
+
+# v3 column increments: (table, column, DDL) applied only when the column is
+# missing; additive only, never rewriting historical rows.
+V3_COLUMN_INCREMENTS: tuple[tuple[str, str, str], ...] = (
+    ("accounts", "display_name", "ALTER TABLE accounts ADD COLUMN display_name TEXT;"),
+    ("accounts", "account_ref", "ALTER TABLE accounts ADD COLUMN account_ref TEXT;"),
+    ("import_batches", "source_name", "ALTER TABLE import_batches ADD COLUMN source_name TEXT;"),
+    ("market_prices", "ingested_at", "ALTER TABLE market_prices ADD COLUMN ingested_at TEXT;"),
+    ("instrument_classifications", "known_at", "ALTER TABLE instrument_classifications ADD COLUMN known_at TEXT;"),
+    ("decision_batches", "packet_json", "ALTER TABLE decision_batches ADD COLUMN packet_json TEXT;"),
+    ("decision_batches", "decided_by", "ALTER TABLE decision_batches ADD COLUMN decided_by TEXT;"),
+    ("corporate_actions", "announced_at", "ALTER TABLE corporate_actions ADD COLUMN announced_at TEXT;"),
+    ("corporate_actions", "ex_date", "ALTER TABLE corporate_actions ADD COLUMN ex_date TEXT;"),
+    ("corporate_actions", "pay_date", "ALTER TABLE corporate_actions ADD COLUMN pay_date TEXT;"),
+)
+
+
+def v3_checksum() -> str:
+    payload = "\n".join(statement.strip() for statement in V3_STATEMENTS) + "\n" + "\n".join(
+        ddl.strip() for _, _, ddl in V3_COLUMN_INCREMENTS
+    )
+    return sha256_bytes(payload.encode("utf-8"))
+
+
+# Schema v4 (decision-support P0: sector state machine, evidence cards,
+# inference runs, weight sets, falsifiable calls). Design: docs/decision-support-design.md §9.1.
+V4_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS analysis_sectors (
+        sector_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        parent_id TEXT,
+        taxonomy_version TEXT NOT NULL,
+        benchmark_id TEXT,
+        description TEXT,
+        status TEXT NOT NULL CHECK(status IN ('active', 'deprecated'))
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_sector_members (
+        sector_id TEXT NOT NULL REFERENCES analysis_sectors(sector_id),
+        symbol TEXT NOT NULL REFERENCES instruments(symbol),
+        valid_from TEXT NOT NULL,
+        valid_to TEXT,
+        weight TEXT,
+        source TEXT NOT NULL,
+        PRIMARY KEY(sector_id, symbol, valid_from)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_analysis_sector_members_symbol
+        ON analysis_sector_members(symbol, valid_from);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_sector_states (
+        sector_id TEXT NOT NULL REFERENCES analysis_sectors(sector_id),
+        as_of TEXT NOT NULL,
+        benchmark_id TEXT NOT NULL,
+        previous_state TEXT CHECK(previous_state IN (
+            'main_uptrend', 'high_divergence', 'retreat_confirmed',
+            'bottom_watch', 'reversal_trial', 'reversal_confirmed'
+        )),
+        state TEXT NOT NULL CHECK(state IN (
+            'main_uptrend', 'high_divergence', 'retreat_confirmed',
+            'bottom_watch', 'reversal_trial', 'reversal_confirmed'
+        )),
+        consecutive_closes INTEGER NOT NULL CHECK(consecutive_closes >= 0),
+        scores_json TEXT NOT NULL,
+        streaks_json TEXT NOT NULL,
+        evidence_json TEXT NOT NULL,
+        missing_json TEXT NOT NULL,
+        inputs_hash TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        PRIMARY KEY(sector_id, as_of)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_analysis_sector_states_as_of
+        ON analysis_sector_states(as_of);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_inference_runs (
+        run_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        as_of TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        weights_version TEXT,
+        inputs_json TEXT NOT NULL,
+        outputs_json TEXT NOT NULL,
+        contributions_json TEXT NOT NULL,
+        missing_json TEXT NOT NULL,
+        confidence TEXT,
+        created_at TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_weight_sets (
+        weight_set_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        weights_json TEXT NOT NULL,
+        constraints_json TEXT NOT NULL,
+        version TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('draft', 'active', 'retired')),
+        created_at TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        note TEXT
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_calls (
+        call_id TEXT PRIMARY KEY,
+        subject_type TEXT NOT NULL,
+        subject_id TEXT,
+        claim TEXT NOT NULL,
+        direction TEXT CHECK(direction IN ('up', 'down', 'range', 'neutral', 'unknown')),
+        horizon TEXT NOT NULL,
+        confidence TEXT CHECK(confidence IN ('low', 'medium', 'high')),
+        evidence_json TEXT NOT NULL,
+        invalidation TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        review_at TEXT,
+        status TEXT NOT NULL CHECK(status IN ('open', 'hit', 'miss', 'void', 'review')),
+        outcome_json TEXT,
+        decision_impact TEXT
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_analysis_calls_status
+        ON analysis_calls(status, review_at);
+    """,
+)
+
+
+def v4_checksum() -> str:
+    payload = "\n".join(statement.strip() for statement in V4_STATEMENTS)
+    return sha256_bytes(payload.encode("utf-8"))
+
+
+# Schema v5 (macro data, point-in-time features, policy and transmission).
+V5_STATEMENTS: tuple[str, ...] = (
+    """
+    CREATE TABLE IF NOT EXISTS analysis_series (
+        series_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        scope_type TEXT NOT NULL,
+        scope_id TEXT NOT NULL,
+        category TEXT NOT NULL CHECK(category IN (
+            'growth', 'inflation', 'liquidity', 'credit', 'policy',
+            'commodity', 'market', 'flow'
+        )),
+        frequency TEXT NOT NULL CHECK(frequency IN ('D', 'W', 'M', 'Q', 'E')),
+        unit TEXT NOT NULL,
+        seasonal_adjustment TEXT NOT NULL CHECK(seasonal_adjustment IN ('SA', 'NSA', 'NA')),
+        source TEXT NOT NULL,
+        source_url TEXT NOT NULL DEFAULT '',
+        license TEXT NOT NULL,
+        publication_lag_days INTEGER NOT NULL CHECK(publication_lag_days >= 0),
+        revision_policy TEXT NOT NULL CHECK(revision_policy IN ('none', 'occasional', 'regular')),
+        verification_status TEXT NOT NULL CHECK(verification_status IN ('verified', 'unverified', 'deprecated')),
+        definition_sha256 TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_observations (
+        observation_id TEXT PRIMARY KEY,
+        series_id TEXT NOT NULL REFERENCES analysis_series(series_id),
+        period_start TEXT,
+        period_end TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision >= 0),
+        value TEXT NOT NULL,
+        published_at TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        source_record_id TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        verification_status TEXT NOT NULL CHECK(verification_status IN ('verified', 'unverified', 'missing')),
+        content_sha256 TEXT NOT NULL,
+        UNIQUE(series_id, period_end, revision, source_record_id)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_analysis_observations_series_known
+        ON analysis_observations(series_id, known_at, period_end);
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_analysis_observations_series_period
+        ON analysis_observations(series_id, period_end, revision);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_releases (
+        release_id TEXT PRIMARY KEY,
+        series_id TEXT NOT NULL REFERENCES analysis_series(series_id),
+        period_end TEXT NOT NULL,
+        scheduled_at TEXT,
+        actual_at TEXT,
+        importance TEXT NOT NULL CHECK(importance IN ('low', 'medium', 'high', 'critical')),
+        consensus TEXT,
+        actual TEXT,
+        surprise TEXT NOT NULL CHECK(surprise IN ('expected', 'unexpected', 'unknown')),
+        known_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('scheduled', 'released', 'cancelled', 'unknown')),
+        source_name TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        UNIQUE(series_id, period_end, actual_at, source_name)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_transforms (
+        transform_id TEXT PRIMARY KEY,
+        transform_type TEXT NOT NULL,
+        input_series_ids_json TEXT NOT NULL,
+        parameters_json TEXT NOT NULL,
+        version TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active', 'retired')),
+        definition_sha256 TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_features (
+        feature_id TEXT NOT NULL,
+        as_of TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        value TEXT,
+        z_score TEXT,
+        percentile TEXT,
+        direction TEXT CHECK(direction IN ('up', 'down', 'flat', 'unknown')),
+        sample_size INTEGER NOT NULL CHECK(sample_size >= 0),
+        status TEXT NOT NULL CHECK(status IN ('ready', 'unverified', 'incomplete', 'stale', 'blocked', 'unknown')),
+        inputs_hash TEXT NOT NULL,
+        transform_version TEXT NOT NULL,
+        missing_json TEXT NOT NULL,
+        PRIMARY KEY(feature_id, as_of)
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_analysis_features_as_of
+        ON analysis_features(as_of, known_at);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_composites (
+        composite_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        method TEXT NOT NULL CHECK(method IN ('weighted_zscore', 'diffusion', 'rank')),
+        component_ids_json TEXT NOT NULL,
+        weights_json TEXT NOT NULL,
+        missing_policy TEXT NOT NULL CHECK(missing_policy IN ('fail', 'renormalize')),
+        version TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('active', 'retired')),
+        definition_sha256 TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_composite_values (
+        composite_id TEXT NOT NULL REFERENCES analysis_composites(composite_id),
+        as_of TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        value TEXT,
+        status TEXT NOT NULL CHECK(status IN ('ready', 'unverified', 'incomplete', 'stale', 'blocked', 'unknown')),
+        contribution_json TEXT NOT NULL,
+        missing_json TEXT NOT NULL,
+        renormalized_weights_json TEXT,
+        inputs_hash TEXT NOT NULL,
+        PRIMARY KEY(composite_id, as_of)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_policy_events (
+        event_id TEXT PRIMARY KEY,
+        category TEXT NOT NULL CHECK(category IN ('monetary', 'fiscal', 'industrial', 'trade', 'regulatory')),
+        issuer TEXT NOT NULL,
+        direction TEXT NOT NULL CHECK(direction IN ('supportive', 'restrictive', 'neutral', 'unclear')),
+        stage TEXT NOT NULL CHECK(stage IN ('rumor', 'consultation', 'announcement', 'decision', 'implementation', 'effect')),
+        announced_at TEXT,
+        effective_at TEXT,
+        decay_days INTEGER CHECK(decay_days IS NULL OR decay_days >= 0),
+        expected_status TEXT NOT NULL CHECK(expected_status IN ('expected', 'unexpected', 'unknown')),
+        affected_sectors_json TEXT NOT NULL,
+        evidence_json TEXT NOT NULL,
+        verification_status TEXT NOT NULL CHECK(verification_status IN ('verified', 'unverified')),
+        known_at TEXT NOT NULL,
+        source_name TEXT NOT NULL,
+        content_sha256 TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_transmission_edges (
+        edge_id TEXT PRIMARY KEY,
+        source_feature TEXT NOT NULL,
+        target_feature TEXT NOT NULL,
+        sign TEXT NOT NULL CHECK(sign IN ('positive', 'negative', 'conditional')),
+        lag_window_json TEXT NOT NULL,
+        applicable_market TEXT NOT NULL,
+        applicable_regime TEXT NOT NULL,
+        mechanism TEXT NOT NULL,
+        required_evidence_json TEXT NOT NULL,
+        validation_status TEXT NOT NULL CHECK(validation_status IN ('economic_hypothesis', 'empirical_rule', 'manual_assumption')),
+        version TEXT NOT NULL,
+        definition_sha256 TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_scenarios (
+        scenario_id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        trigger_conditions_json TEXT NOT NULL,
+        assumptions_json TEXT NOT NULL,
+        transmission_path_json TEXT NOT NULL,
+        expected_sector_effects_json TEXT NOT NULL,
+        company_evidence_json TEXT NOT NULL,
+        invalidation_conditions_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('draft', 'active', 'invalidated', 'completed')),
+        known_at TEXT NOT NULL,
+        inputs_hash TEXT NOT NULL,
+        version TEXT NOT NULL
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_instrument_exposures (
+        symbol TEXT NOT NULL REFERENCES instruments(symbol),
+        factor TEXT NOT NULL,
+        value TEXT,
+        unit TEXT NOT NULL,
+        confidence TEXT NOT NULL CHECK(confidence IN ('low', 'medium', 'high', 'unknown')),
+        source TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        verification_status TEXT NOT NULL CHECK(verification_status IN ('verified', 'unverified')),
+        inputs_hash TEXT NOT NULL,
+        PRIMARY KEY(symbol, factor, known_at)
+    );
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS analysis_rule_evaluations (
+        evaluation_id TEXT PRIMARY KEY,
+        rule_id TEXT NOT NULL,
+        train_start TEXT,
+        train_end TEXT,
+        test_start TEXT,
+        test_end TEXT,
+        sample_count INTEGER NOT NULL CHECK(sample_count >= 0),
+        coverage TEXT,
+        false_positive_count INTEGER NOT NULL CHECK(false_positive_count >= 0),
+        false_negative_count INTEGER NOT NULL CHECK(false_negative_count >= 0),
+        status TEXT NOT NULL CHECK(status IN ('ready', 'unverified', 'unstable', 'incomplete', 'blocked')),
+        metrics_json TEXT NOT NULL,
+        inputs_hash TEXT NOT NULL,
+        model_version TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    );
+    """,
+)
+
+
+def v5_checksum() -> str:
+    payload = "\n".join(statement.strip() for statement in V5_STATEMENTS)
+    return sha256_bytes(payload.encode("utf-8"))
+
+
+def _database_file(conn: sqlite3.Connection) -> Path | None:
+    rows = conn.execute("PRAGMA database_list").fetchall()
+    main = next((row for row in rows if row[1] == "main"), None)
+    if main is None or not main[2]:
+        return None
+    return Path(main[2]).expanduser().resolve()
+
+
+def database_lock_path(conn: sqlite3.Connection) -> Path:
+    database_path = _database_file(conn)
+    if database_path is None:
+        raise ValueError("operation requires a file-backed database for process locking")
+    return database_path.with_name(f"{database_path.name}.lock")
+
+
+def account_reference(account_id: str) -> str:
+    """Opaque account reference used in URLs and API responses."""
+    return f"acc_{sha256(account_id.encode('utf-8')).hexdigest()[:8]}"
+
+
+def backup_database_file(database_path: Path, backup_path: Path) -> None:
+    """Snapshot via the SQLite backup API; never copy a live WAL main file."""
+    backup_path.parent.mkdir(parents=True, exist_ok=True)
+    source = sqlite3.connect(database_path)
+    try:
+        destination = sqlite3.connect(backup_path)
+        try:
+            source.backup(destination)
+        finally:
+            destination.close()
+    finally:
+        source.close()
+
+
+def _utc_now_text() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _integrity_ok(conn: sqlite3.Connection) -> bool:
+    return conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+def _migration_steps() -> tuple[dict[str, object], ...]:
+    """Ordered, idempotent schema steps; each commits (DDL + data + version
+    stamp) atomically so an interrupted migration retries safely."""
+
+    def backfill_account_refs(conn: sqlite3.Connection) -> None:
+        for row in conn.execute(
+            "SELECT account_id FROM accounts WHERE account_ref IS NULL"
+        ).fetchall():
+            conn.execute(
+                "UPDATE accounts SET account_ref = ? WHERE account_id = ? "
+                "AND account_ref IS NULL",
+                (account_reference(row["account_id"]), row["account_id"]),
+            )
+
+    return (
+        {
+            "version": 3,
+            "description": "web application layer",
+            "statements": V3_STATEMENTS,
+            "columns": V3_COLUMN_INCREMENTS,
+            "extra_ddl": (
+                "CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_ref ON accounts(account_ref)",
+            ),
+            "post": backfill_account_refs,
+            "checksum": v3_checksum,
+        },
+        {
+            "version": 4,
+            "description": "decision support analysis layer",
+            "statements": V4_STATEMENTS,
+            "columns": (),
+            "extra_ddl": (),
+            "post": None,
+            "checksum": v4_checksum,
+        },
+        {
+            "version": 5,
+            "description": "macro analysis engine",
+            "statements": V5_STATEMENTS,
+            "columns": (),
+            "extra_ddl": (),
+            "post": None,
+            "checksum": v5_checksum,
+        },
+    )
+
+
+def _applied_versions(conn: sqlite3.Connection) -> set[int]:
+    exists = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'"
+    ).fetchone()
+    if exists is None:
+        return set()
+    return {
+        int(row["version"])
+        for row in conn.execute("SELECT version FROM schema_migrations")
+    }
+
+
+def first_pending_version(conn: sqlite3.Connection) -> int | None:
+    applied = _applied_versions(conn)
+    for step in _migration_steps():
+        if step["version"] not in applied:
+            return int(step["version"])
+    return None
+
+
+def _migrate_to_latest(conn: sqlite3.Connection) -> None:
+    """Apply every registered schema step that has not run yet."""
+    applied = _applied_versions(conn)
+    for step in _migration_steps():
+        version = int(step["version"])
+        if version in applied:
+            continue
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            for statement in step["statements"]:  # type: ignore[union-attr]
+                conn.execute(statement)
+            for table, column, ddl in step["columns"]:  # type: ignore[union-attr]
+                if column not in _column_names(conn, table):
+                    conn.execute(ddl)
+            for ddl in step["extra_ddl"]:  # type: ignore[union-attr]
+                conn.execute(ddl)
+            post = step["post"]
+            if post is not None:
+                post(conn)  # type: ignore[misc]
+            conn.execute(
+                "INSERT INTO schema_migrations(version, description, checksum, applied_at) "
+                "VALUES(?, ?, ?, ?) "
+                "ON CONFLICT(version) DO UPDATE SET applied_at = excluded.applied_at",
+                (version, step["description"], step["checksum"](), _utc_now_text()),
+            )
+            conn.execute(
+                "INSERT INTO schema_meta(key, value) VALUES('schema_version', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (str(version),),
+            )
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     db_path = Path(path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -469,6 +1148,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA busy_timeout = 5000")
     return conn
 
 
@@ -497,7 +1177,7 @@ def _column_info(conn: sqlite3.Connection, table_name: str) -> dict[str, sqlite3
 
 def initialize(conn: sqlite3.Connection) -> None:
     current = _schema_version(conn)
-    if current not in {None, "1", SCHEMA_VERSION}:
+    if current is not None and current not in LEGACY_SCHEMA_VERSIONS | {SCHEMA_VERSION}:
         raise ValueError(f"unsupported schema_version: {current}")
     tables = {
         row["name"]
@@ -629,15 +1309,50 @@ def initialize(conn: sqlite3.Connection) -> None:
         COMPARISON_SCHEMA_SQL,
         *comparison_post_schema,
         *active_slot_backfill,
-        f"INSERT INTO schema_meta(key, value) VALUES('schema_version', '{SCHEMA_VERSION}') "
-        "ON CONFLICT(key) DO UPDATE SET value=excluded.value;",
+        # NOTE: the schema_version stamp is written by the migration steps,
+        # never here — re-running initialize on a current database must not
+        # downgrade the recorded version.
         "COMMIT;",
     ))
     try:
-        conn.executescript(script)
+        if current in LEGACY_SCHEMA_VERSIONS:
+            with _legacy_migration_guard(conn):
+                conn.executescript(script)
+                _migrate_to_latest(conn)
+        else:
+            conn.executescript(script)
+            _migrate_to_latest(conn)
     except Exception:
         conn.rollback()
         raise
+
+
+@contextmanager
+def _legacy_migration_guard(conn: sqlite3.Connection) -> Iterator[None]:
+    """Upgrade guard for file-backed databases below the current schema:
+    verify integrity, snapshot with the SQLite backup API (named after the
+    first pending step), and migrate under the write lock. The backup happens
+    only when a migration is actually pending."""
+    database_path = _database_file(conn)
+    if database_path is None:
+        yield
+        return
+    if not _integrity_ok(conn):
+        raise ValueError("database integrity_check failed; refusing to migrate")
+    pending = first_pending_version(conn)
+    with exclusive_lock(
+        database_path.with_name(f"{database_path.name}.lock"),
+        _LOCK_TIMEOUT_SECONDS,
+    ):
+        if pending is not None:
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+            backup_path = (
+                database_path.parent
+                / "backups"
+                / f"pre-v{pending}-{database_path.stem}-{stamp}.sqlite3"
+            )
+            backup_database_file(database_path, backup_path)
+        yield
 
 
 def validate_schema(conn: sqlite3.Connection) -> list[str]:

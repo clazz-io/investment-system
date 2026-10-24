@@ -54,7 +54,7 @@ class DatabaseTests(unittest.TestCase):
                 "SELECT value FROM schema_meta WHERE key = 'schema_version'"
             ).fetchone()[0]
 
-            self.assertEqual("2", version)
+            self.assertEqual("5", version)
             self.assertTrue(EXPECTED_TABLES.issubset(tables))
             columns = {
                 row["name"]
@@ -149,7 +149,7 @@ class DatabaseTests(unittest.TestCase):
             ).fetchone()["value"]
 
             self.assertTrue(EXPECTED_TABLES.issubset(tables))
-            self.assertEqual("2", version)
+            self.assertEqual("5", version)
             self.assertIn("source_kind", columns)
             snapshot_columns = {
                 row["name"]
@@ -342,7 +342,7 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual("Legacy Canonical Name", conn.execute(
                 "SELECT name FROM universe_members WHERE snapshot_id = 'universe_legacy'"
             ).fetchone()[0])
-            self.assertEqual("2", conn.execute(
+            self.assertEqual("5", conn.execute(
                 "SELECT value FROM schema_meta WHERE key = 'schema_version'"
             ).fetchone()["value"])
             conn.close()
@@ -357,7 +357,7 @@ class DatabaseTests(unittest.TestCase):
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
-                INSERT INTO schema_meta(key, value) VALUES('schema_version', '3');
+                INSERT INTO schema_meta(key, value) VALUES('schema_version', '6');
                 CREATE TABLE preserved_data (value TEXT NOT NULL);
                 """
             )

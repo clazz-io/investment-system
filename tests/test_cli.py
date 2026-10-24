@@ -136,7 +136,7 @@ class CliTests(unittest.TestCase):
         code, output, error = self.run_cli("init", "--db", str(self.db))
         self.assertEqual(0, code, error)
         self.assertTrue(self.db.exists())
-        self.assertIn("schema_version=4", output)
+        self.assertIn("schema_version=5", output)
 
         code, output, error = self.run_cli("validate", "--db", str(self.db))
         self.assertEqual(0, code, error)
