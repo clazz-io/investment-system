@@ -80,5 +80,31 @@
       "missing_policy": "fail",
       "version": "1"
     }
-  ]
+  ],
+  "states": {
+    "version": "1",
+    "thresholds": {
+      "trend_epsilon": "0.0",
+      "curve_epsilon": "0.0"
+    },
+    "china": {
+      "growth": "CN_PMI_MANUFACTURING",
+      "inflation": "CN_CPI_HEADLINE",
+      "liquidity": "CN_M2",
+      "credit": "CN_CREDIT_IMPULSE"
+    },
+    "global": {
+      "fed_policy": "US_FED_FUNDS",
+      "nominal_10y": "US_10Y",
+      "real_yield": "US_10Y_REAL_YIELD",
+      "dollar": "US_DXY",
+      "credit_stress": "US_HY_OAS",
+      "curve_long": "US_10Y",
+      "curve_short": "US_2Y"
+    },
+    "markets": {
+      "A_SHARE": ["CN_PMI_MANUFACTURING", "CN_M2", "CN_CREDIT_IMPULSE"],
+      "US": ["US_10Y_REAL_YIELD", "US_DXY", "US_HY_OAS"]
+    }
+  }
 }
