@@ -136,11 +136,90 @@ class CliTests(unittest.TestCase):
         code, output, error = self.run_cli("init", "--db", str(self.db))
         self.assertEqual(0, code, error)
         self.assertTrue(self.db.exists())
-        self.assertIn("schema_version=2", output)
+        self.assertIn("schema_version=4", output)
 
         code, output, error = self.run_cli("validate", "--db", str(self.db))
         self.assertEqual(0, code, error)
         self.assertIn("status=ok", output)
+
+    def test_industry_profile_cli(self) -> None:
+        code, output, error = self.run_cli(
+            "industry-profile",
+            "--industry",
+            "AI",
+            "--stock-type",
+            "growth",
+            "--json",
+        )
+        self.assertEqual(0, code, error)
+        self.assertEqual("", error)
+        payload = json.loads(output)
+        self.assertEqual("resolved", payload["status"])
+        self.assertEqual("technology_growth", payload["profile_id"])
+        self.assertIn("required_evidence", payload)
+        self.assertIn("template_sha256", payload)
+        self.assertFalse(self.db.exists())
+
+        code, output, error = self.run_cli(
+            "industry-profile",
+            "--industry",
+            "未知行业",
+            "--stock-type",
+            "growth",
+            "--json",
+        )
+        self.assertNotEqual(0, code)
+        self.assertEqual("unknown_industry", json.loads(output)["status"])
+        self.assertIn("unknown_industry", error)
+        self.assertFalse(self.db.exists())
+
+        code, output, error = self.run_cli(
+            "industry-profile",
+            "--industry",
+            "银行",
+            "--stock-type",
+            "growth",
+            "--json",
+        )
+        self.assertNotEqual(0, code)
+        self.assertEqual("incompatible_stock_type", json.loads(output)["status"])
+        self.assertIn("incompatible_stock_type", error)
+
+        code, output, error = self.run_cli("industry-profile", "--list", "--json")
+        self.assertEqual(0, code, error)
+        profiles = json.loads(output)["profiles"]
+        self.assertEqual(6, len(profiles))
+        self.assertEqual(
+            sorted(item["profile_id"] for item in profiles),
+            [item["profile_id"] for item in profiles],
+        )
+
+        code, output, error = self.run_cli(
+            "industry-profile", "--industry", "AI", "--stock-type", "growth"
+        )
+        self.assertEqual(0, code, error)
+        self.assertIn("technology_growth", output)
+        self.assertEqual("", error)
+
+        explicit_config = self.root / "profiles.json"
+        explicit_config.write_text(
+            (Path(__file__).parents[1] / "config" / "industry-profiles-v1.json").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+        code, output, error = self.run_cli(
+            "industry-profile",
+            "--config",
+            str(explicit_config),
+            "--industry",
+            "银行",
+            "--stock-type",
+            "value",
+            "--json",
+        )
+        self.assertEqual(0, code, error)
+        self.assertEqual("bank_financial", json.loads(output)["profile_id"])
 
     def test_failed_command_returns_nonzero_without_success_output(self) -> None:
         self.assertEqual(0, self.run_cli("init", "--db", str(self.db))[0])

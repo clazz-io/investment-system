@@ -21,6 +21,11 @@ from .db import SCHEMA_VERSION, connect, initialize, validate_schema
 from .decisions import freeze_decision_packet, prepare_decision_context
 from .event_study import write_event_study
 from .holdings import import_holdings
+from .industry_profiles import (
+    load_industry_profiles,
+    required_industry_evidence,
+    resolve_industry_profile,
+)
 from .importers import import_trades
 from .models import Lot, PortfolioState, Position
 from .operations import rebuild_actual_state
@@ -36,6 +41,7 @@ from .risk import evaluate_portfolio, load_rules
 from .scoring import load_scoring_config, score_week
 from .statements import import_statement
 from .universe import freeze_universe, load_comparison_config
+from .app.queries.validation import validation_result
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -168,6 +174,47 @@ def _parser() -> argparse.ArgumentParser:
     validate = sub.add_parser("validate")
     validate.add_argument("--db", required=True)
     validate.add_argument("--json", action="store_true")
+
+    web = sub.add_parser("web")
+    web.add_argument("--db", required=True)
+    web.add_argument("--host", default="127.0.0.1")
+    web.add_argument("--port", type=int, default=8787)
+    web.add_argument("--read-only", action="store_true")
+    web.add_argument("--allow-remote", action="store_true")
+    web.add_argument("--demo-db", action="store_true",
+                     help="mark this console as synthetic (banner on every page)")
+    web.add_argument("--rotate-token", action="store_true")
+
+    import_sectors = sub.add_parser("import-sectors")
+    import_sectors.add_argument("--db", required=True)
+    import_sectors.add_argument("--sectors", required=True)
+    import_sectors.add_argument("--members", required=True)
+    import_sectors.add_argument("--taxonomy-version", default="v1")
+    import_sectors.add_argument("--source", required=True)
+    import_sectors.add_argument("--valid-from", required=True)
+
+    analyze_sectors = sub.add_parser("analyze-sectors")
+    analyze_sectors.add_argument("--db", required=True)
+    analyze_sectors.add_argument("--as-of", required=True)
+    analyze_sectors.add_argument("--fundamentals", default=None,
+                                 help="JSON file: {sector_id: 0|1|2} manual fundamentals")
+    analyze_sectors.add_argument("--manual-flags", default=None,
+                                 help="JSON file: {sector_id: {logic_invalidated: bool, ...}}")
+    analyze_sectors.add_argument("--weekly-review", action="store_true")
+
+    industry_profile = sub.add_parser(
+        "industry-profile",
+        help="inspect industry evidence requirements without opening a database",
+    )
+    mode = industry_profile.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--list", action="store_true")
+    mode.add_argument("--industry")
+    industry_profile.add_argument(
+        "--stock-type",
+        choices=("value", "stable_growth", "growth", "cycle", "theme", "turnaround"),
+    )
+    industry_profile.add_argument("--config")
+    industry_profile.add_argument("--json", action="store_true")
     return parser
 
 
@@ -406,6 +453,58 @@ def _print_json(payload: object) -> None:
     print(json.dumps(_json_safe(payload), ensure_ascii=False, sort_keys=True))
 
 
+def _execute_industry_profile(args: argparse.Namespace) -> None:
+    registry = load_industry_profiles(args.config)
+    if args.list:
+        profiles = [
+            {
+                "profile_id": profile.profile_id,
+                "name": profile.name,
+                "aliases": list(profile.aliases),
+                "stock_types": list(profile.stock_types),
+                "valuation_candidates": list(profile.valuation_models),
+                "template_version": profile.profile_version,
+            }
+            for profile in registry.profiles.values()
+        ]
+        profiles.sort(key=lambda item: str(item["profile_id"]))
+        payload = {
+            "status": "ready",
+            "template_sha256": registry.content_sha256,
+            "profiles": profiles,
+        }
+        if args.json:
+            _print_json(payload)
+        else:
+            for profile in profiles:
+                print(
+                    f"{profile['profile_id']}: {profile['name']} "
+                    f"({', '.join(profile['valuation_candidates'])})"
+                )
+        return
+
+    resolution = resolve_industry_profile(
+        registry,
+        args.industry or "",
+        args.stock_type,
+    )
+    payload = required_industry_evidence(resolution)
+    if args.json:
+        _print_json(payload)
+    else:
+        print(f"status={payload['status']}")
+        if payload.get("profile_id"):
+            print(f"profile_id={payload['profile_id']}")
+            print(
+                "valuation_candidates="
+                + ",".join(str(item) for item in payload["valuation_candidates"])
+            )
+        if payload["reason_codes"]:
+            print("reason_codes=" + ",".join(payload["reason_codes"]))
+    if resolution.status != "resolved":
+        raise ValueError(", ".join(resolution.reason_codes))
+
+
 def _persist_rules(conn: sqlite3.Connection, rules: object) -> None:
     existing = conn.execute(
         "SELECT rules_sha256 FROM rule_versions WHERE rule_id = ?",
@@ -465,173 +564,6 @@ def _timestamp(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _validation_result(conn: sqlite3.Connection) -> dict[str, object]:
-    problems: list[dict[str, object]] = []
-
-    def add(code: str, details: list[object]) -> None:
-        if details:
-            problems.append({"code": code, "count": len(details), "details": details})
-
-    schema = validate_schema(conn)
-    add("schema", list(schema))
-    foreign_keys = [
-        {
-            "table": row[0],
-            "rowid": row[1],
-            "parent": row[2],
-            "foreign_key_index": row[3],
-        }
-        for row in conn.execute("PRAGMA foreign_key_check")
-    ]
-    add("foreign_key", foreign_keys)
-    weekly = [
-        {"week_start": row["week_start"], "count": row["n"]}
-        for row in conn.execute(
-            "SELECT week_start, COUNT(*) AS n FROM universe_snapshots "
-            "GROUP BY week_start HAVING COUNT(*) > 1"
-        )
-    ]
-    add("conflicting_active_weekly_snapshots", weekly)
-    active_slots = [
-        {"as_of_date": row["as_of_date"], "track": row["track"], "count": row["n"]}
-        for row in conn.execute(
-            "SELECT as_of_date, track, COUNT(*) AS n FROM decision_active_slots "
-            "GROUP BY as_of_date, track HAVING COUNT(*) > 1"
-        )
-    ]
-    ready_slots: dict[tuple[str, str], set[str]] = {}
-    for row in conn.execute(
-        "SELECT batch.batch_id, batch.as_of_date, batch.generation_json, orders.track "
-        "FROM decision_batches AS batch LEFT JOIN decision_orders AS orders "
-        "ON orders.batch_id = batch.batch_id WHERE batch.status = 'ready'"
-    ):
-        tracks: set[str] = set()
-        if row["track"] is not None:
-            tracks.add(str(row["track"]))
-        try:
-            generation = json.loads(row["generation_json"])
-        except (json.JSONDecodeError, TypeError):
-            generation = {}
-        declared = generation.get("tracks") if isinstance(generation, dict) else None
-        if isinstance(declared, list):
-            tracks.update(str(track) for track in declared)
-        for track in tracks:
-            ready_slots.setdefault((str(row["as_of_date"]), track), set()).add(
-                str(row["batch_id"])
-            )
-    duplicate_ready = [
-        {"as_of_date": key[0], "track": key[1], "count": len(batch_ids)}
-        for key, batch_ids in sorted(ready_slots.items())
-        if len(batch_ids) > 1
-    ]
-    add("duplicate_active_decision_batches", active_slots + duplicate_ready)
-
-    evidence_after_cutoff: list[dict[str, object]] = []
-    snapshot_cache: dict[str, sqlite3.Row | None] = {}
-    for order in conn.execute(
-        "SELECT orders.decision_id, orders.evidence_snapshot_ids_json, batch.as_of_date, "
-        "batch.cutoff_ts FROM decision_orders AS orders "
-        "JOIN decision_batches AS batch ON batch.batch_id = orders.batch_id"
-    ):
-        try:
-            identifiers = json.loads(order["evidence_snapshot_ids_json"])
-        except (json.JSONDecodeError, TypeError):
-            identifiers = []
-        if not isinstance(identifiers, list):
-            identifiers = []
-        cutoff = _timestamp(order["cutoff_ts"])
-        for identifier in identifiers:
-            snapshot_id = str(identifier)
-            if snapshot_id not in snapshot_cache:
-                snapshot_cache[snapshot_id] = conn.execute(
-                    "SELECT as_of_date, available_at FROM decision_snapshots WHERE snapshot_id = ?",
-                    (snapshot_id,),
-                ).fetchone()
-            snapshot = snapshot_cache[snapshot_id]
-            available = None if snapshot is None else _timestamp(snapshot["available_at"])
-            invalid = (
-                snapshot is None
-                or cutoff is None
-                or available is None
-                or available > cutoff
-                or str(snapshot["as_of_date"]) > str(order["as_of_date"])
-            )
-            if invalid:
-                evidence_after_cutoff.append({
-                    "decision_id": order["decision_id"],
-                    "snapshot_id": snapshot_id,
-                })
-    add("decision_evidence_after_cutoff", evidence_after_cutoff)
-
-    outside_universe = [
-        {"decision_id": row["decision_id"], "symbol": row["symbol"]}
-        for row in conn.execute(
-            "SELECT orders.decision_id, orders.symbol FROM decision_orders AS orders "
-            "JOIN decision_batches AS batch ON batch.batch_id = orders.batch_id "
-            "LEFT JOIN universe_members AS member ON member.snapshot_id = batch.universe_snapshot_id "
-            "AND member.symbol = orders.symbol WHERE orders.track = 'shadow' "
-            "AND batch.status = 'ready' AND orders.permission = 'allowed' "
-            "AND orders.verification_status = 'verified' "
-            "AND (member.symbol IS NULL OR member.eligible != 1)"
-        )
-    ]
-    add("shadow_symbol_outside_eligible_universe", outside_universe)
-
-    shadow_balances = []
-    for row in conn.execute(
-        "SELECT run_id, trade_date, cash, debt FROM comparison_daily_portfolios "
-        "WHERE track = 'shadow'"
-    ):
-        cash = _decimal(row["cash"])
-        debt = _decimal(row["debt"])
-        if cash is None or debt is None or cash < 0 or debt != 0:
-            shadow_balances.append({
-                "run_id": row["run_id"],
-                "trade_date": row["trade_date"],
-                "cash": row["cash"],
-                "debt": row["debt"],
-            })
-    add("invalid_shadow_cash_or_debt", shadow_balances)
-
-    score_bounds = []
-    bounds = {
-        "process_score": Decimal("50"),
-        "risk_score": Decimal("30"),
-        "execution_score": Decimal("20"),
-        "total_score": Decimal("100"),
-    }
-    for row in conn.execute(
-        "SELECT scorecard_id, process_score, risk_score, execution_score, total_score "
-        "FROM weekly_scorecards"
-    ):
-        invalid_fields = []
-        for field, maximum in bounds.items():
-            value = _decimal(row[field])
-            if row[field] is not None and (value is None or value < 0 or value > maximum):
-                invalid_fields.append(field)
-        if invalid_fields:
-            score_bounds.append({
-                "scorecard_id": row["scorecard_id"],
-                "fields": invalid_fields,
-            })
-    add("score_outside_bounds", score_bounds)
-    return {
-        "status": "ok" if not problems else "error",
-        "schema_version": SCHEMA_VERSION,
-        "checks": {
-            "schema": len(schema),
-            "foreign_keys": len(foreign_keys),
-            "weekly_snapshot_conflicts": len(weekly),
-            "decision_batch_conflicts": len(active_slots) + len(duplicate_ready),
-            "evidence_cutoff_violations": len(evidence_after_cutoff),
-            "shadow_universe_violations": len(outside_universe),
-            "shadow_balance_violations": len(shadow_balances),
-            "score_bound_violations": len(score_bounds),
-        },
-        "problems": problems,
-    }
-
-
 def _execute(args: argparse.Namespace) -> None:
     if args.command == "init":
         conn = connect(args.db)
@@ -640,6 +572,49 @@ def _execute(args: argparse.Namespace) -> None:
         finally:
             conn.close()
         print(f"initialized db={Path(args.db).expanduser().resolve()} schema_version={SCHEMA_VERSION}")
+        return
+
+    if args.command == "web":
+        from .web.app import create_app
+        from .web.security import TokenFile
+
+        if args.host not in {"127.0.0.1", "localhost", "::1"} and not args.allow_remote:
+            raise ValueError(
+                "binding a non-loopback host requires --allow-remote and a TLS reverse proxy"
+            )
+        db_path = Path(args.db).expanduser().resolve()
+        startup = connect(args.db)
+        try:
+            initialize(startup)
+            problems = validate_schema(startup)
+            if problems:
+                raise ValueError(
+                    "database is not initialized: " + "; ".join(problems)
+                )
+        finally:
+            startup.close()
+        token_file = TokenFile(db_path.parent / "web-token")
+        bootstrap_token = token_file.rotate() if args.rotate_token else token_file.ensure()
+        app = create_app(
+            db_path=db_path,
+            host=args.host,
+            port=args.port,
+            read_only=args.read_only,
+            allow_remote=args.allow_remote,
+            demo=args.demo_db,
+            bootstrap_token=bootstrap_token,
+        )
+        import uvicorn
+
+        print(
+            f"ledger web listening on http://{args.host}:{args.port} "
+            f"(bootstrap token file: {db_path.parent / 'web-token'})"
+        )
+        uvicorn.run(app, host=args.host, port=args.port, workers=1, log_level="warning")
+        return
+
+    if args.command == "industry-profile":
+        _execute_industry_profile(args)
         return
 
     conn = _open_initialized(args.db)
@@ -878,8 +853,50 @@ def _execute(args: argparse.Namespace) -> None:
                 "output": str(json_output),
                 "markdown_output": str(markdown_output),
             })
+        elif args.command == "import-sectors":
+            from .app.commands import analysis as analysis_commands
+            from .app.ports import Actor, SystemClock
+
+            sectors_count, members_count = analysis_commands.import_sectors(
+                conn,
+                SystemClock(),
+                analysis_commands.ImportSectorsCommand(
+                    sectors_data=Path(args.sectors).read_bytes(),
+                    members_data=Path(args.members).read_bytes(),
+                    taxonomy_version=args.taxonomy_version,
+                    source=args.source,
+                    valid_from=_canonical_date(args.valid_from, "valid_from"),
+                    actor=Actor("local"),
+                ),
+            )
+            print(f"sectors={sectors_count} members={members_count}")
+        elif args.command == "analyze-sectors":
+            from .app.commands import analysis as analysis_commands
+            from .app.ports import Actor, SystemClock
+
+            fundamentals = {}
+            if args.fundamentals:
+                fundamentals = json.loads(Path(args.fundamentals).read_text(encoding="utf-8"))
+            manual = {}
+            if args.manual_flags:
+                manual = json.loads(Path(args.manual_flags).read_text(encoding="utf-8"))
+            outcomes = analysis_commands.analyze_sectors(
+                conn,
+                SystemClock(),
+                analysis_commands.AnalyzeSectorsCommand(
+                    as_of=_canonical_date(args.as_of, "as_of"),
+                    fundamentals=fundamentals,
+                    manual=manual,
+                    weekly_review=args.weekly_review,
+                    actor=Actor("local"),
+                ),
+            )
+            _print_json({
+                outcome.sector_id: outcome.to_dict()
+                for outcome in outcomes.values()
+            })
         elif args.command == "validate":
-            validation = _validation_result(conn)
+            validation = validation_result(conn)
             if validation["problems"]:
                 codes = ", ".join(
                     str(problem["code"])
