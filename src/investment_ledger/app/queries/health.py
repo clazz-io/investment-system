@@ -104,12 +104,14 @@ class DataHealthService:
         if not accounts and account_id is None and not has_macro_data:
             return DataHealth(status="unknown", checked_at=as_of.isoformat(), issues=())
 
+        has_account_scope = bool(accounts) or account_id is not None
         for account in accounts:
             issues.extend(self._account_issues(conn, as_of, account))
         if has_macro_data:
             issues.extend(self._macro_issues(conn, as_of))
-        issues.extend(self._universe_issues(conn, as_of))
-        issues.extend(self._decision_issues(conn, as_of))
+        if has_account_scope:
+            issues.extend(self._universe_issues(conn, as_of))
+            issues.extend(self._decision_issues(conn, as_of))
         issues.extend(self._import_issues(conn))
         status = calendar_status(conn)
         if status.get("populated") and status.get("calendar_unverified"):

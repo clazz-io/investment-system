@@ -119,6 +119,7 @@ class MacroEvaluationFixture(unittest.TestCase):
         codes = {issue.code for issue in health.blocking}
         self.assertIn("macro_replay_blocked", codes)
         self.assertIn("macro_series_missing", codes)
+        self.assertNotIn("universe_missing", codes)
         validation = validation_result(self.conn)
         problem_codes = {problem["code"] for problem in validation["problems"]}
         self.assertIn("macro_missing_series", problem_codes)
