@@ -69,7 +69,7 @@ def _as_of(value: object) -> datetime:
         raise _validation("as_of must be nonempty")
     try:
         if len(raw) == 10:
-            return datetime.combine(date.fromisoformat(raw), time.min, tzinfo=timezone.utc)
+            return datetime.combine(date.fromisoformat(raw), time.max, tzinfo=timezone.utc)
         parsed, _ = _aware_timestamp(raw, "as_of")
         return parsed
     except ValueError:

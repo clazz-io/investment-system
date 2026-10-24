@@ -42,6 +42,8 @@ from .scoring import load_scoring_config, score_week
 from .statements import import_statement
 from .universe import freeze_universe, load_comparison_config
 from .app.queries.validation import validation_result
+from .app.errors import AppError, from_exception
+from .app.queries import macro as macro_queries
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -215,6 +217,30 @@ def _parser() -> argparse.ArgumentParser:
     )
     industry_profile.add_argument("--config")
     industry_profile.add_argument("--json", action="store_true")
+
+    macro = sub.add_parser("macro", help="read-only macro analysis projections")
+    macro_sub = macro.add_subparsers(dest="macro_command", required=True)
+    macro_list = macro_sub.add_parser("list")
+    macro_list.add_argument("--db", required=True)
+    macro_list.add_argument("--json", action="store_true")
+    macro_latest = macro_sub.add_parser("latest")
+    macro_latest.add_argument("--db", required=True)
+    macro_latest.add_argument("--series", required=True)
+    macro_latest.add_argument("--as-of", required=True)
+    macro_latest.add_argument("--json", action="store_true")
+    macro_state = macro_sub.add_parser("state")
+    macro_state.add_argument("--db", required=True)
+    macro_state.add_argument("--as-of")
+    macro_state.add_argument("--json", action="store_true")
+    macro_transmission = macro_sub.add_parser("transmission")
+    macro_transmission.add_argument("--db", required=True)
+    macro_transmission.add_argument("--market", required=True)
+    macro_transmission.add_argument("--as-of")
+    macro_transmission.add_argument("--json", action="store_true")
+    macro_scenarios = macro_sub.add_parser("scenarios")
+    macro_scenarios.add_argument("--db", required=True)
+    macro_scenarios.add_argument("--status")
+    macro_scenarios.add_argument("--json", action="store_true")
     return parser
 
 
@@ -617,6 +643,37 @@ def _execute(args: argparse.Namespace) -> None:
         _execute_industry_profile(args)
         return
 
+    if args.command == "macro":
+        conn = _open_initialized(args.db)
+        try:
+            try:
+                if args.macro_command == "list":
+                    payload = macro_queries.list_series(conn)
+                elif args.macro_command == "latest":
+                    payload = macro_queries.latest_series(conn, args.series, args.as_of)
+                elif args.macro_command == "state":
+                    payload = macro_queries.state(conn, args.as_of)
+                elif args.macro_command == "transmission":
+                    payload = macro_queries.transmission(conn, args.market, args.as_of)
+                elif args.macro_command == "scenarios":
+                    payload = macro_queries.scenarios(conn, args.status)
+                else:
+                    raise ValueError(f"unsupported macro command: {args.macro_command}")
+            except AppError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - adapter boundary
+                raise from_exception(exc) from exc
+            if args.json:
+                _print_json(payload)
+            elif args.macro_command == "list":
+                for item in payload["series"]:
+                    print(f"{item['series_id']}\t{item['unit']}\t{item['latest_period'] or '-'}")
+            else:
+                _print_json(payload)
+        finally:
+            conn.close()
+        return
+
     conn = _open_initialized(args.db)
     try:
         if args.command == "import":
@@ -921,6 +978,16 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except SystemExit:
         raise
+    except AppError as exc:
+        if argv and argv[0] == "macro" and "--json" in argv:
+            print(json.dumps({
+                "code": exc.code,
+                "detail": exc.message,
+                "status": exc.http_status,
+            }, ensure_ascii=False, sort_keys=True))
+        else:
+            print(f"error: {exc}", file=sys.stderr)
+        return 1
     except Exception as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
