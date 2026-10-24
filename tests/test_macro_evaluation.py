@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 from investment_ledger.app.queries.health import DataHealthService
+from investment_ledger.app.queries.validation import validation_result
 from investment_ledger.db import connect, initialize
 from investment_ledger.macro_evaluation import (
     evaluate_rule_stability,
@@ -118,6 +119,10 @@ class MacroEvaluationFixture(unittest.TestCase):
         codes = {issue.code for issue in health.blocking}
         self.assertIn("macro_replay_blocked", codes)
         self.assertIn("macro_series_missing", codes)
+        validation = validation_result(self.conn)
+        problem_codes = {problem["code"] for problem in validation["problems"]}
+        self.assertIn("macro_missing_series", problem_codes)
+        self.assertIn("macro_replay_blockers", problem_codes)
 
 
 if __name__ == "__main__":
