@@ -13,6 +13,7 @@ from investment_ledger.cli import main
 from investment_ledger.db import connect, initialize
 from investment_ledger.macro_data import ingest_observations
 from investment_ledger.macro_transmission import evaluate_transmission
+from investment_ledger.app.queries import macro as macro_queries
 
 
 class MacroCliTests(unittest.TestCase):
@@ -85,6 +86,27 @@ class MacroCliTests(unittest.TestCase):
         self.assertNotEqual(0, code)
         self.assertEqual("", error)
         self.assertEqual("macro_validation_failed", json.loads(output)["code"])
+
+    def test_state_read_model_does_not_leak_future_inference_run(self) -> None:
+        conn = connect(self.db)
+        try:
+            conn.execute(
+                "INSERT INTO analysis_inference_runs(run_id, kind, as_of, known_at, model_version, "
+                "weights_version, inputs_json, outputs_json, contributions_json, missing_json, confidence, created_at) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    "future-state", "china_macro", "2026-10-19", "2026-10-25T09:00:00+00:00",
+                    "state-v1", "rules-v1", "{}", "{}", "{}", "[]", "high",
+                    "2026-10-25T09:00:00+00:00",
+                ),
+            )
+            conn.commit()
+            result = macro_queries.state(conn, "2026-10-20")
+            self.assertEqual([], result["states"])
+            result = macro_queries.state(conn, "2026-10-25")
+            self.assertEqual(1, len(result["states"]))
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

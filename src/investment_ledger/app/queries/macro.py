@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date, datetime, time, timezone
 from typing import Any
 
 from ..errors import macro_validation_failed
@@ -71,8 +72,23 @@ def _stored_outputs(conn, kinds: tuple[str, ...], as_of: str | None) -> list[dic
         "missing_json, confidence FROM analysis_inference_runs WHERE (" + clauses + ")"
     )
     if as_of is not None:
+        raw = str(as_of).strip().replace("Z", "+00:00")
+        try:
+            if len(raw) == 10:
+                cutoff = datetime.combine(
+                    date.fromisoformat(raw), time.max, tzinfo=timezone.utc
+                ).isoformat()
+            else:
+                parsed = datetime.fromisoformat(raw)
+                if parsed.tzinfo is None or parsed.utcoffset() is None:
+                    raise ValueError
+                cutoff = parsed.astimezone(timezone.utc).isoformat()
+        except ValueError:
+            raise macro_validation_failed("as_of must be an ISO date or timestamp") from None
         sql += " AND as_of <= ?"
         params.append(as_of)
+        sql += " AND known_at <= ?"
+        params.append(cutoff)
     sql += " ORDER BY as_of DESC, known_at DESC"
     rows = conn.execute(sql, params).fetchall()
     result: list[dict[str, Any]] = []
