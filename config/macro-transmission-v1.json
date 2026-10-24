@@ -1,0 +1,34 @@
+{
+  "schema_version": "1",
+  "edges": [
+    {
+      "edge_id": "US_REAL_YIELD_TO_TECH_VALUATION",
+      "source_feature": "US_10Y_REAL_YIELD",
+      "target_feature": "technology_growth_valuation_pressure",
+      "sign": "conditional",
+      "market": "A_SHARE",
+      "regimes": ["tightening_stress", "rate_valuation_pressure", "inflation_repricing"],
+      "lag_window_days": [0, 90],
+      "mechanism": "real discount rate changes growth-asset valuation",
+      "required_evidence": ["real_yield", "growth_valuation_sensitivity"],
+      "validation_status": "economic_hypothesis",
+      "version": "1"
+    },
+    {
+      "edge_id": "PBOC_LIQUIDITY_TO_BANKS",
+      "source_feature": "CN_M2",
+      "target_feature": "bank_liquidity_support",
+      "sign": "positive",
+      "market": "A_SHARE",
+      "regimes": ["recovery", "recession_deleveraging"],
+      "lag_window_days": [0, 60],
+      "mechanism": "liquidity conditions affect credit and net interest expectations",
+      "required_evidence": ["credit_impulse", "loan_demand"],
+      "validation_status": "economic_hypothesis",
+      "version": "1"
+    }
+  ],
+  "scenario_defaults": {
+    "version": "1"
+  }
+}
