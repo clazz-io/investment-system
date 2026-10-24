@@ -33,6 +33,14 @@ ledger init --db data/private/ledger.sqlite3
 ledger validate --db data/private/ledger.sqlite3 --json
 ```
 
+可选安装只读 Web 控制台（核心零依赖不变，CI 另有 web job 验证）：
+
+```bash
+python -m pip install -e '.[web]'
+ledger web --db data/private/ledger.sqlite3 --host 127.0.0.1 --port 8787
+# 首次启动生成 data/private/web-token（0600），登录后访问 http://127.0.0.1:8787
+```
+
 空数据库初始化不代表真实账户已接入。正式使用必须导入并核对期初资产、
 成交、外部现金流、融资、行情与点时分类。已有数据库先备份再升级，勿反复初始化。
 
@@ -58,15 +66,33 @@ ledger validate --db data/private/ledger.sqlite3 --json
 ## 已实现与未实现
 
 - 已实现：成交/持仓/对账单导入、基础组合风险检查、四场景回放、四轨周度对照、冻结决策、纪律评分和受控规则实验。
+- 已实现（schema v3）：版本化迁移（v2 升级前自动备份）、交易日历表、审计哈希链；
+  `rebuild` 按时间顺序应用现金事件与公司行动，不再漏记出入金。
+- 已实现（应用层 `src/investment_ledger/app/`）：字节输入导入用例、服务器时钟冻结决策
+  （`received_at` 只由服务器写）、独立证据录入、DataHealthService 与仪表盘读模型。
+- schema v5 / 宏观微观基座：34 条首阶段指标定义、`known_at` 点时观测与发布日历、同比/环比/利差/实际利率/滚动分位等变换、中国宏观与全球利率状态、政策传导、情景和公司暴露上下文。
+- 宏观只读查询：`ledger macro list/latest/state/transmission/scenarios`；规则回放与样本外稳定性评估由 `macro_evaluation.py` 提供，缺失数据会进入 `incomplete`/`blocked`，不会静默补零。
+- 已实现（可选 `[web]` extra）：本机只读控制台 `ledger web` —— 今日/数据健康/组合页面
+  与 `/api/v1` 读接口，令牌登录 + CSRF + Host 校验；无写入口，详见 [CLI 手册](docs/cli.md)。
 - 文档规则比自动引擎更广。`config/rules-v1.json` 才是当前机器风控参数；主线增强、自然漂移、完整估值与部分周期判断仍需人工审查。
-- 不包含实时行情抓取、券商自动下单、自动估值或 Web 前端。文档提及的外部夜报/DSA/AI skill 不是仓库运行依赖，未随仓库提供。
+- 不包含实时行情抓取、券商自动下单、自动估值。文档提及的外部夜报/DSA/AI skill 不是仓库运行依赖，未随仓库提供。
 - 通过软件测试不等于策略有效。缺期初状态、行情或决策证据时必须保留 `incomplete`、`unverified`、`not comparable`，不能填造绩效。
 - 本仓库不会自动推进旧账本的日期、补齐历史交易或证明投资体系已经盈利。
+- Web 写操作（上传导入、股票池冻结、决策台）按 [Web 端设计](docs/web-design.md) 的
+  M2–M4 里程碑推进；缺口基线见 [设计审查](docs/design-review.md)。
+- 已实现（决策支持 P0，schema v4）：板块状态机（六状态/五维分数/连续确认/防抖降级，
+  直接实现板块状态判定协议）、板块证据卡（`analysis_sector_states` +
+  `decision_snapshots` 的 sector 证据）、推理运行（`analysis_inference_runs` 带
+  `inputs_hash`）、判断登记（`analysis_calls`）、`ledger import-sectors` /
+  `ledger analyze-sectors` 与只读板块板（`/sectors`）。基准变更被拒绝；关键数据缺失
+  阻断主升/反转确认；资金成交为成交量代理口径（无 ETF 申赎数据时上限 1 分）。
+- 已实现宏观基座 P1 的序列、点时数据、变换、状态、政策/传导、情景读模型和回放评估；P2–P4 中的 ETF 流量、完整价格隐含、概率校准、自动持仓复核和宏观驾驶舱仍未实现。设计与边界见
+  [决策支持系统设计](docs/decision-support-design.md)。
 
 详细流程与所有参数见 [CLI 手册](docs/cli.md)：`import-holdings`、`import-statement`、
 `freeze-universe`、`prepare-decisions`、`freeze-decisions`、`compare`、`weekly-score`、
-`evolve`、`validate --json`。事后推导的 `execution-derived-intent` 与
-`backfill_unverified` 不等于事前冻结的 `forward` 样本。
+`evolve`、`validate --json`、`web`、`import-sectors`、`analyze-sectors`。事后推导的
+`execution-derived-intent` 与 `backfill_unverified` 不等于事前冻结的 `forward` 样本。
 
 ## GitHub 同步
 

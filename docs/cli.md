@@ -21,6 +21,33 @@
 - 应用服务层（`src/investment_ledger/app/`）：字节输入导入、服务器时钟冻结决策、独立证据录入、数据健康与仪表盘读模型。
 - 可选 `[web]` extra：本机只读控制台（`ledger web`），见下文「Web 控制台」。
 
+## 宏观基座与点时查询（schema v5）
+
+宏观数据按“数据期、发布时间、系统获知时间”分开保存。观测值只追加不覆盖；历史回放只允许使用 `known_at <= as_of` 的值，并按每个数据期选择当时已知的最新修订。`published_at > known_at`、未来 `known_at`、单位不一致或未知序列都会被拒绝。
+
+首阶段注册表在 [`config/macro-indicators-v1.json`](../config/macro-indicators-v1.json)，覆盖中国增长/通胀/信用/流动性/政策、美国国债名义收益率与实际收益率/通胀预期/曲线、DXY、HY OAS、VIX/MOVE、原油、铜、黄金等。美债不能只看 10Y：名义利率、实际利率和通胀预期要分开；曲线描述期限结构，不能单独推出股票买卖结论。
+
+```bash
+# 查看注册序列及来源状态
+$PYTHON -m investment_ledger macro list --db "$LEDGER_DB" --json
+
+# 查看某条序列在历史时点可见的最新值
+$PYTHON -m investment_ledger macro latest --db "$LEDGER_DB" \
+  --series US_10Y --as-of 2026-10-20 --json
+
+# 查看中国/全球状态、传导假设与情景
+$PYTHON -m investment_ledger macro state --db "$LEDGER_DB" --as-of 2026-10-20 --json
+$PYTHON -m investment_ledger macro transmission --db "$LEDGER_DB" \
+  --market A_SHARE --as-of 2026-10-20 --json
+$PYTHON -m investment_ledger macro scenarios --db "$LEDGER_DB" --json
+```
+
+状态输出只描述证据支持的状态：`ready`、`unverified`、`incomplete`、`blocked`、`unknown`。宏观状态、政策公告和情景不会产生订单权限，也不能放宽单票、行业、产业链或盈利驱动红线。
+
+A 股与美股使用共同的经济变量，但分开定价机制：A 股额外关注政策、国内流动性、主题、资金行为和板块状态；美股额外关注盈利预期、实际利率、回购、机构仓位和估值。两者不能共用一套“宏观利好=个股便宜”的规则。
+
+回放与规则评估的 Python 接口为 `replay_state`、`walk_forward_rule` 和 `evaluate_rule_stability`，保存窗口、规则版本、输入哈希、覆盖率、缺失数、误报/漏报和失效区间。样本外稳定性只证明规则在给定样本上的分类/方向稳定性，不证明投资收益；缺少 `known_at` 或样本不足时会阻断评估。
+
 这是决策实验室，不是下单系统或收益预测器。当前版本不支持实时行情、券商 API、自动下单、自动财务/估值抓取。Web 控制台是只读仪表盘，不含写操作与实时行情。
 
 ## 运行环境
@@ -335,7 +362,8 @@ ledger web --db "$LEDGER_DB" --host 127.0.0.1 --port 8787
   十进制字符串，缺失状态显式渲染，不做第二套计算。
 - API（`/api/v1`，会话 + CSRF）：`meta`、`dashboard`、`data-health`、
   `accounts/{ref}/positions`、`accounts/{ref}/risk`、`validation`、`audit`、
-  `audit/verify`；`{ref}` 是 `acc_<hash8>` 不透明引用，不是券商账号。
+  `audit/verify`，以及只读宏观的 `macro/series`、`macro/series/{id}`、`macro/state`、
+  `macro/transmission`、`macro/scenarios`；`{ref}` 是 `acc_<hash8>` 不透明引用，不是券商账号。
 - `--demo-db` 在每页顶部固定显示 SYNTHETIC 横幅；`--read-only` 预留给后续写入口的
   只读部署。`/healthz` 无需登录，供运维探活。
 - 远程访问推荐 Tailscale/WireGuard 或 SSH 隧道 + 反代 TLS，参见
