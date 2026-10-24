@@ -1,0 +1,209 @@
+{
+  "schema_version": "1",
+  "profiles": [
+    {
+      "profile_id": "technology_growth",
+      "profile_version": "1",
+      "name": "科技成长",
+      "aliases": ["AI", "半导体", "通信", "机器人", "智能驾驶"],
+      "stock_types": ["growth", "theme"],
+      "valuation_models": ["technology_growth", "theme"],
+      "outlook": {
+        "drivers": ["需求渗透率", "客户资本开支", "技术路线", "政策支持"],
+        "leading_indicators": ["订单", "客户资本开支", "库存", "价格与供给"],
+        "cycle_required": false,
+        "competition_checks": ["市场份额", "产能扩张", "替代路线", "价格竞争"]
+      },
+      "company_evidence": {
+        "growth": ["收入增速", "利润增速", "订单可见度"],
+        "quality": ["毛利率", "经营现金流", "自由现金流"],
+        "capital_intensity": ["研发投入兑现", "资本开支", "产能利用率"],
+        "customer_and_supply_chain": ["客户集中度", "关键供应链依赖", "地区敞口"],
+        "special_metrics": ["产品迭代", "客户认证", "价值链控制力"]
+      },
+      "risk_checks": ["技术依赖", "贸易摩擦", "客户砍单", "研发商业化", "回款"],
+      "freshness_days": {
+        "industry_outlook": 31,
+        "company_financials": 120,
+        "company_capital": 120,
+        "company_dependencies": 90,
+        "risk": 90
+      },
+      "degradation": {
+        "stale_required": "block_valuation",
+        "missing_risk": "block_trade",
+        "unverified_required": "unverified"
+      }
+    },
+    {
+      "profile_id": "cyclical_resources",
+      "profile_version": "1",
+      "name": "周期资源",
+      "aliases": ["煤炭", "有色", "油气", "化工", "航运"],
+      "stock_types": ["cycle"],
+      "valuation_models": ["cyclical"],
+      "outlook": {
+        "drivers": ["产品价格", "供需缺口", "库存", "产能周期"],
+        "leading_indicators": ["现货价格", "期货曲线", "库存", "开工率"],
+        "cycle_required": true,
+        "competition_checks": ["新增产能", "成本曲线", "供给纪律", "替代能源"]
+      },
+      "company_evidence": {
+        "growth": ["销量", "产品价格", "单位盈利"],
+        "quality": ["经营现金流", "自由现金流", "资产负债率"],
+        "capital_intensity": ["资本开支", "产能利用率", "维护性资本开支"],
+        "customer_and_supply_chain": ["客户集中度", "资源储量", "运输依赖"],
+        "special_metrics": ["正常化利润", "成本曲线位置", "库存变化"]
+      },
+      "risk_checks": ["周期下行", "商品价格", "安全环保", "资本开支", "分红覆盖"],
+      "freshness_days": {
+        "industry_outlook": 14,
+        "company_financials": 120,
+        "company_capital": 120,
+        "company_dependencies": 90,
+        "risk": 60
+      },
+      "degradation": {
+        "stale_required": "block_valuation",
+        "missing_risk": "block_trade",
+        "unverified_required": "unverified"
+      }
+    },
+    {
+      "profile_id": "power_equipment",
+      "profile_version": "1",
+      "name": "电力设备",
+      "aliases": ["电网设备", "变压器", "储能", "自动化"],
+      "stock_types": ["stable_growth", "growth", "cycle"],
+      "valuation_models": ["stable_growth", "technology_growth", "cyclical"],
+      "outlook": {
+        "drivers": ["电网投资", "新能源并网", "设备更新", "客户资本开支"],
+        "leading_indicators": ["招标量", "中标订单", "电网投资计划", "原材料价格"],
+        "cycle_required": true,
+        "competition_checks": ["订单份额", "产能扩张", "交付能力", "价格竞争"]
+      },
+      "company_evidence": {
+        "growth": ["订单增速", "收入增速", "在手订单"],
+        "quality": ["毛利率", "经营现金流", "应收账款周转"],
+        "capital_intensity": ["资本开支", "产能利用率", "产能扩张计划"],
+        "customer_and_supply_chain": ["客户集中度", "回款周期", "关键原材料依赖"],
+        "special_metrics": ["中标质量", "海外订单", "认证周期"]
+      },
+      "risk_checks": ["应收回款", "客户集中", "原材料价格", "贸易摩擦", "订单兑现"],
+      "freshness_days": {
+        "industry_outlook": 31,
+        "company_financials": 120,
+        "company_capital": 120,
+        "company_dependencies": 90,
+        "risk": 90
+      },
+      "degradation": {
+        "stale_required": "block_valuation",
+        "missing_risk": "block_trade",
+        "unverified_required": "unverified"
+      }
+    },
+    {
+      "profile_id": "pharma_healthcare",
+      "profile_version": "1",
+      "name": "医药健康",
+      "aliases": ["创新药", "医疗器械", "CXO", "医疗服务"],
+      "stock_types": ["stable_growth", "growth", "turnaround"],
+      "valuation_models": ["stable_growth", "technology_growth", "turnaround"],
+      "outlook": {
+        "drivers": ["研发进展", "支付政策", "渗透率", "商业化需求"],
+        "leading_indicators": ["临床里程碑", "审评审批", "集采变化", "处方与招标"],
+        "cycle_required": false,
+        "competition_checks": ["同靶点竞争", "专利到期", "集采降价", "研发管线重复"]
+      },
+      "company_evidence": {
+        "growth": ["收入增速", "产品放量", "管线进展"],
+        "quality": ["毛利率", "经营现金流", "销售费用率"],
+        "capital_intensity": ["研发投入", "研发资本化", "现金消耗"],
+        "customer_and_supply_chain": ["客户集中度", "医院覆盖", "供应链合规"],
+        "special_metrics": ["临床阶段", "商业化成功率", "产品生命周期"]
+      },
+      "risk_checks": ["现金续航", "监管政策", "临床失败", "集采降价", "商誉减值"],
+      "freshness_days": {
+        "industry_outlook": 31,
+        "company_financials": 120,
+        "company_capital": 120,
+        "company_dependencies": 90,
+        "risk": 60
+      },
+      "degradation": {
+        "stale_required": "block_valuation",
+        "missing_risk": "block_trade",
+        "unverified_required": "unverified"
+      }
+    },
+    {
+      "profile_id": "consumer_stable",
+      "profile_version": "1",
+      "name": "消费稳定成长",
+      "aliases": ["食品饮料", "白酒", "家电", "零售", "消费服务"],
+      "stock_types": ["value", "stable_growth"],
+      "valuation_models": ["value_dividend", "stable_growth"],
+      "outlook": {
+        "drivers": ["居民需求", "价格带", "渠道库存", "品牌渗透"],
+        "leading_indicators": ["终端动销", "渠道库存", "促销强度", "原材料价格"],
+        "cycle_required": false,
+        "competition_checks": ["市场份额", "价格体系", "渠道变化", "替代品"]
+      },
+      "company_evidence": {
+        "growth": ["收入增速", "销量", "单价变化"],
+        "quality": ["毛利率", "经营现金流", "ROE"],
+        "capital_intensity": ["资本开支", "库存周转", "门店效率"],
+        "customer_and_supply_chain": ["渠道库存", "经销商结构", "供应商集中度"],
+        "special_metrics": ["品牌力", "复购率", "渠道控制力"]
+      },
+      "risk_checks": ["需求下滑", "渠道库存", "价格战", "食品安全", "分红覆盖"],
+      "freshness_days": {
+        "industry_outlook": 31,
+        "company_financials": 120,
+        "company_capital": 120,
+        "company_dependencies": 90,
+        "risk": 90
+      },
+      "degradation": {
+        "stale_required": "block_valuation",
+        "missing_risk": "block_trade",
+        "unverified_required": "unverified"
+      }
+    },
+    {
+      "profile_id": "bank_financial",
+      "profile_version": "1",
+      "name": "银行金融",
+      "aliases": ["银行", "保险", "券商", "金融"],
+      "stock_types": ["value"],
+      "valuation_models": ["bank_financial", "value_dividend"],
+      "outlook": {
+        "drivers": ["利率环境", "信贷需求", "监管资本", "信用周期"],
+        "leading_indicators": ["净息差", "不良生成", "信贷投放", "地产与地方债风险"],
+        "cycle_required": false,
+        "competition_checks": ["资产负债结构", "区域竞争", "资本约束", "金融科技替代"]
+      },
+      "company_evidence": {
+        "growth": ["贷款增速", "手续费收入", "净利润增速"],
+        "quality": ["ROE", "经营现金流", "资产质量"],
+        "capital_intensity": ["核心一级资本充足率", "拨备覆盖率", "资本消耗"],
+        "customer_and_supply_chain": ["行业敞口", "地区敞口", "大客户集中度"],
+        "special_metrics": ["PB-ROE", "净息差", "不良率"]
+      },
+      "risk_checks": ["不良贷款", "拨备覆盖", "地产敞口", "资本充足率", "分红能力"],
+      "freshness_days": {
+        "industry_outlook": 31,
+        "company_financials": 120,
+        "company_capital": 120,
+        "company_dependencies": 120,
+        "risk": 90
+      },
+      "degradation": {
+        "stale_required": "block_valuation",
+        "missing_risk": "block_trade",
+        "unverified_required": "unverified"
+      }
+    }
+  ]
+}
