@@ -84,7 +84,7 @@ class ImportPricesCommand:
 
 def import_prices(conn: sqlite3.Connection, clock: Clock, actor: Actor, cmd: ImportPricesCommand) -> int:
     def call():
-        return prices_domain.import_prices_bytes(conn, cmd.source_name, cmd.data, manage_transaction=False)
+        return prices_domain.import_prices_bytes(conn, cmd.source_name, cmd.data, known_at=clock.now().isoformat(), manage_transaction=False)
 
     return _run_import(
         conn, clock, actor, "import.prices", lambda result: f"prices:{cmd.source_name}", call,
@@ -101,7 +101,7 @@ def import_classifications(
     conn: sqlite3.Connection, clock: Clock, actor: Actor, cmd: ImportClassificationsCommand
 ) -> int:
     def call():
-        return classifications_domain.import_classifications_bytes(conn, cmd.data, manage_transaction=False)
+        return classifications_domain.import_classifications_bytes(conn, cmd.data, known_at=clock.now().isoformat(), manage_transaction=False)
 
     return _run_import(
         conn, clock, actor, "import.classifications", lambda result: "classifications", call,

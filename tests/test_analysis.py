@@ -170,7 +170,7 @@ class SectorScoringTests(unittest.TestCase):
         rows = []
         for offset in range(days):
             day = f"2026-09-{offset + 1:02d}" if offset + 1 <= 30 else f"2026-10-{offset - 29:02d}"
-            rows.append((symbol, day, str(price), str(price), str(price), str(price), str(volume)))
+            rows.append((symbol, day, str(price), str(price), str(price), str(price), str(volume), day + "T07:00:00Z"))
             if offset + 1 >= flat_days:
                 price = (price * (Decimal("1") + drift)).quantize(Decimal("0.01"))
             volume = (volume * Decimal("1.02")).quantize(Decimal("1"))
@@ -181,8 +181,8 @@ class SectorScoringTests(unittest.TestCase):
                 (symbol, symbol),
             )
             self.conn.executemany(
-                "INSERT INTO market_prices(symbol, trade_date, open, high, low, close, volume, source, adjustment) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, 'fixture', 'qfq') "
+                "INSERT INTO market_prices(symbol, trade_date, open, high, low, close, volume, ingested_at, source, adjustment) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'fixture', 'qfq') "
                 "ON CONFLICT(symbol, trade_date, adjustment) DO NOTHING",
                 rows,
             )
@@ -220,6 +220,49 @@ class SectorScoringTests(unittest.TestCase):
             self.conn, sector_id="semi", as_of=as_of,
             known_at=f"{as_of}T{hour:02d}:00:00+08:00", fundamentals=fundamentals,
         )
+
+    def test_unavailable_historical_prices_and_volumes_stay_out_of_sector_run(self):
+        self._seed_rally()
+        with self.conn:
+            self.conn.execute(
+                "UPDATE market_prices SET ingested_at='2026-09-25T08:00:00.000001Z' WHERE symbol LIKE '688%'"
+            )
+        early = self._analyze(25)
+        self.assertIsNone(early.scores.relative_strength)
+        self.assertIsNone(early.scores.flows)
+        late = self._analyze(25, 17)
+        self.assertIsNotNone(late.scores.relative_strength)
+        self.assertIsNotNone(late.scores.flows)
+        self.assertEqual(early, self._analyze(25))
+        row = self.conn.execute("SELECT known_at FROM analysis_sector_states WHERE sector_id='semi'").fetchone()
+        self.assertEqual("2026-09-25T17:00:00+08:00", row[0])
+
+    def test_same_instant_sector_revisions_are_immutable(self):
+        self._seed_rally()
+        original = self._analyze(25, 16, 1)
+        with self.assertRaisesRegex(ValueError, "different inputs"):
+            analyze_sector(self.conn, sector_id="semi", as_of="2026-09-25",
+                           known_at="2026-09-25T08:00:00Z", fundamentals=2)
+        self.assertEqual(original, self._analyze(25))
+
+    def test_backfilled_earlier_version_does_not_displace_latest_close(self):
+        self._seed_rally()
+        latest = self._analyze(25, 18, 2)
+        old = self._analyze(25, 16, 1)
+        self.assertNotEqual(old.run_id, latest.run_id)
+        row = self.conn.execute("SELECT known_at FROM analysis_sector_states WHERE sector_id='semi'").fetchone()
+        self.assertEqual("2026-09-25T18:00:00+08:00", row[0])
+        old_rows = self.conn.execute("SELECT known_at FROM analysis_sector_state_history WHERE sector_id='semi'").fetchall()
+        self.assertEqual(["2026-09-25T16:00:00+08:00"], [item[0] for item in old_rows])
+        self.assertEqual(old, self._analyze(25, 16, 1))
+
+    def test_undated_legacy_prices_do_not_supply_sector_evidence(self):
+        self._seed_rally()
+        with self.conn:
+            self.conn.execute("UPDATE market_prices SET ingested_at=NULL")
+        result = self._analyze(25)
+        self.assertIsNone(result.scores.relative_strength)
+        self.assertIsNone(result.scores.flows)
 
     def test_three_runs_of_one_close_count_once(self) -> None:
         self._seed_rally()

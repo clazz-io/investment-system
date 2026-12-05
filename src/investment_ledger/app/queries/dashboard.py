@@ -7,7 +7,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Mapping
 
-from ..calendar import decision_cutoff, next_trading_day
+from ...cockpit_history import next_midnight
+from ..calendar import decision_cutoff, next_trading_day, register_utc_clock
 from ..dto import dumps
 from .health import DataHealth, DataHealthService
 from .portfolios import (
@@ -16,6 +17,7 @@ from .portfolios import (
     RiskView,
     account_summary,
     equity_series,
+    holdings_at,
     positions,
     risk_view,
 )
@@ -37,6 +39,7 @@ class Dashboard:
     risk: RiskView | None
     permissions: Mapping[str, object]
     due: tuple[DueItem, ...]
+    holdings_status: str
     positions: tuple[PositionRow, ...]
     equity: tuple[tuple[str, str], ...]
 
@@ -77,8 +80,8 @@ def _due_items(
         return ()
     deadline = decision_cutoff(reference_day)
     batch = conn.execute(
-        "SELECT status FROM decision_batches WHERE as_of_date = ? ORDER BY created_at DESC LIMIT 1",
-        (reference_day.isoformat(),),
+        "SELECT status FROM decision_batches WHERE as_of_date = ? AND utc_instant(created_at) < utc_instant(?) ORDER BY utc_instant(created_at) DESC LIMIT 1",
+        (reference_day.isoformat(), next_midnight(as_of)),
     ).fetchone()
     if batch is None:
         status = "missing"
@@ -105,23 +108,25 @@ def build(
     account_id: str | None = None,
     health_service: DataHealthService | None = None,
 ) -> Dashboard:
+    register_utc_clock(conn)
     service = health_service or DataHealthService()
     health = service.evaluate(conn, as_of=as_of, account_id=account_id)
     if account_id is None:
         row = conn.execute(
-            "SELECT account_id FROM accounts ORDER BY created_at, account_id LIMIT 1"
+            "SELECT account_id FROM accounts WHERE utc_instant(created_at) < utc_instant(?) ORDER BY created_at, account_id LIMIT 1", (next_midnight(as_of),)
         ).fetchone()
         account_id = None if row is None else row["account_id"]
-    summary = None if account_id is None else account_summary(conn, account_id, as_of)
-    risk = None if account_id is None else risk_view(conn, account_id, as_of)
-    pos_date, position_rows = (
-        (None, ()) if account_id is None else positions(conn, account_id, as_of)
+    holdings = None if account_id is None else holdings_at(conn, account_id, as_of)
+    summary = None if account_id is None else account_summary(conn, account_id, as_of, holdings=holdings)
+    risk = None if account_id is None else risk_view(conn, account_id, as_of, holdings=holdings)
+    _, position_rows = (
+        (None, ()) if account_id is None else positions(conn, account_id, as_of, holdings=holdings)
     )
     from .health import _reference_trading_day
 
     reference_day = _reference_trading_day(conn, as_of)
     due = _due_items(conn, as_of, reference_day)
-    equity = () if account_id is None else equity_series(conn, account_id)
+    equity = () if account_id is None else equity_series(conn, account_id, as_of=as_of)
     return Dashboard(
         as_of=as_of.isoformat(),
         health=health,
@@ -130,5 +135,6 @@ def build(
         permissions=active_attack(risk, health),
         due=due,
         positions=position_rows,
+        holdings_status="missing" if holdings is None else holdings.status,
         equity=equity,
     )

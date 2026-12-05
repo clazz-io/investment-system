@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ... import decisions as decisions_domain
+from ...comparison_models import DecisionOrder
 from .. import audit
 from ..errors import from_exception
 from ..ports import Actor, Clock
@@ -29,6 +30,7 @@ class FreezeDecisionResult:
     output_sha256: str | None
     late: bool
     duplicate: bool
+    orders: tuple[DecisionOrder, ...]
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -92,4 +94,5 @@ def freeze_decision(
         output_sha256=_batch_output_sha(conn, result.batch_id),
         late=result.status == "late",
         duplicate=result.duplicate,
+        orders=result.orders,
     )

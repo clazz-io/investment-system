@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import json
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -11,10 +12,10 @@ from .app.errors import AppError, from_exception, macro_validation_failed
 from .ids import sha256_bytes, stable_id
 from .macro_data import series_as_of
 from .macro_features import _load_rules
-from .macro_models import Observation
+from .macro_models import IndicatorDefinition, load_indicator_registry
 
 
-STATE_MODEL_VERSION = "macro-state-v1"
+STATE_MODEL_VERSION = "macro-state-v2"
 MECHANISMS = frozenset({
     "earnings_driven", "rate_valuation_driven", "policy_driven", "liquidity_driven",
     "theme_driven", "crowding_driven", "mixed", "unknown",
@@ -95,6 +96,43 @@ def _rules() -> dict[str, Any]:
     return states
 
 
+def _due_date(period: date, definition: IndicatorDefinition) -> date | None:
+    """Last day a periodic observation can still represent the current release."""
+    frequency = definition.frequency
+    if frequency == "D":
+        next_period = period + timedelta(days=1)
+        while next_period.weekday() >= 5:
+            next_period += timedelta(days=1)
+    elif frequency == "W":
+        next_period = period + timedelta(weeks=1)
+    elif frequency in {"M", "Q"}:
+        months = 1 if frequency == "M" else 3
+        year, month_index = divmod(period.year * 12 + period.month - 1 + months, 12)
+        month = month_index + 1
+        next_period = date(year, month, monthrange(year, month)[1])
+    else:
+        # Event-driven inputs have no scheduled next print.
+        return None
+    return next_period + timedelta(days=definition.publication_lag_days)
+
+
+def _freshness(previous: str, current: str, as_of: str, *series_ids: str) -> dict[str, str]:
+    registry = load_indicator_registry()
+    details = {"previous_period": previous, "period_end": current}
+    deadlines: list[date] = []
+    for sid in series_ids:
+        definition = registry.definitions[sid]
+        due = _due_date(date.fromisoformat(current), definition)
+        prior_due = _due_date(date.fromisoformat(previous), definition)
+        if due is None or prior_due is None:
+            return {**details, "status": "freshness_unknown"}
+        deadlines.append(due)
+        if current > prior_due.isoformat():
+            return {**details, "status": "stale", "reason": "comparison_period_overdue"}
+    deadline = min(deadlines).isoformat()
+    return {**details, "fresh_through": deadline, "status": "stale" if as_of > deadline else "ready"}
+
+
 def _trend(
     conn, series_id: str, as_of: str, known_at: str
 ) -> tuple[str, dict[str, str], str | None]:
@@ -105,11 +143,15 @@ def _trend(
     if len(values) < 2:
         return "unknown", {"series_id": series_id, "sample_size": str(len(values))}, series_id
     previous, current = values[-2], values[-1]
+    freshness = _freshness(previous.period_end, current.period_end, as_of, series_id)
+    if freshness["status"] != "ready":
+        return "unknown", {"series_id": series_id, **freshness}, series_id
     delta = _decimal(current.value) - _decimal(previous.value)
     epsilon = _decimal(_rules().get("thresholds", {}).get("trend_epsilon", "0"))
     direction = "rising" if delta > epsilon else "falling" if delta < -epsilon else "stable"
     status = "ready" if previous.verification_status == current.verification_status == "verified" else "unverified"
     return direction, {
+        **freshness,
         "series_id": series_id,
         "previous": previous.value,
         "current": current.value,
@@ -134,6 +176,9 @@ def _curve(
     if len(common) < 2:
         return "unknown", {"long": long_id, "short": short_id, "sample_size": str(len(common))}, "curve"
     previous_period, current_period = common[-2], common[-1]
+    freshness = _freshness(previous_period, current_period, as_of, long_id, short_id)
+    if freshness["status"] != "ready":
+        return "unknown", {"long": long_id, "short": short_id, **freshness}, "curve"
     previous = _decimal(long_values[previous_period].value) - _decimal(short_values[previous_period].value)
     current = _decimal(long_values[current_period].value) - _decimal(short_values[current_period].value)
     delta = current - previous
@@ -148,6 +193,7 @@ def _curve(
     return direction, {
         "long": long_id,
         "short": short_id,
+        **freshness,
         "previous_spread": format(previous, "f"),
         "current_spread": format(current, "f"),
         "delta": format(delta, "f"),
@@ -166,18 +212,21 @@ def _status_and_confidence(components: dict[str, dict[str, str]], missing: tuple
 
 def _persist(conn, kind: str, result: StateResult, as_of: str, known_at: str) -> None:
     inputs = {"axes": result.axes, "components": result.components}
-    conn.execute(
-        "INSERT INTO analysis_inference_runs(run_id, kind, as_of, known_at, model_version, "
-        "weights_version, inputs_json, outputs_json, contributions_json, missing_json, confidence, created_at) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO NOTHING",
-        (
-            stable_id("macro_state", kind, as_of, known_at, result.inputs_hash),
-            kind, as_of, known_at, STATE_MODEL_VERSION, result.rule_version,
-            _canonical(inputs), _canonical(result.to_dict()), _canonical(result.contributions),
-            _canonical(list(result.missing)), result.confidence, known_at,
-        ),
-    )
-    conn.commit()
+    with conn:
+        inserted = conn.execute(
+            "INSERT INTO analysis_inference_runs(run_id, kind, as_of, known_at, model_version, "
+            "weights_version, inputs_json, outputs_json, contributions_json, missing_json, confidence, created_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(run_id) DO UPDATE SET run_id=excluded.run_id "
+            "WHERE analysis_inference_runs.outputs_json = excluded.outputs_json",
+            (
+                stable_id("macro_state", STATE_MODEL_VERSION, kind, as_of, known_at),
+                kind, as_of, known_at, STATE_MODEL_VERSION, result.rule_version,
+                _canonical(inputs), _canonical(result.to_dict()), _canonical(result.contributions),
+                _canonical(list(result.missing)), result.confidence, known_at,
+            ),
+        )
+        if not inserted.rowcount:
+            raise _validation("state already recorded with different inputs at this cutoff")
 
 
 def _canonical(value: object) -> str:

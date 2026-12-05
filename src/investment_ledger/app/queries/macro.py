@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, time, timezone
+from datetime import datetime, timezone
 from typing import Any
 
 from ..errors import macro_validation_failed
-from ...macro_data import latest_known, series_as_of
+from ...macro_data import _as_of, latest_known, series_as_of
 from ...macro_models import load_indicator_registry
 
 
@@ -71,25 +71,11 @@ def _stored_outputs(conn, kinds: tuple[str, ...], as_of: str | None) -> list[dic
         "SELECT kind, as_of, known_at, model_version, outputs_json, contributions_json, "
         "missing_json, confidence FROM analysis_inference_runs WHERE (" + clauses + ")"
     )
-    if as_of is not None:
-        raw = str(as_of).strip().replace("Z", "+00:00")
-        try:
-            if len(raw) == 10:
-                cutoff = datetime.combine(
-                    date.fromisoformat(raw), time.max, tzinfo=timezone.utc
-                ).isoformat()
-            else:
-                parsed = datetime.fromisoformat(raw)
-                if parsed.tzinfo is None or parsed.utcoffset() is None:
-                    raise ValueError
-                cutoff = parsed.astimezone(timezone.utc).isoformat()
-        except ValueError:
-            raise macro_validation_failed("as_of must be an ISO date or timestamp") from None
-        sql += " AND as_of <= ?"
-        params.append(as_of)
-        sql += " AND known_at <= ?"
-        params.append(cutoff)
-    sql += " ORDER BY as_of DESC, known_at DESC"
+    cutoff = _as_of(as_of) if as_of is not None else datetime.now(timezone.utc)
+    day = cutoff.date().isoformat()
+    sql += " AND as_of <= ? AND known_at <= ?"
+    params.extend((day, cutoff.isoformat()))
+    sql += " ORDER BY as_of DESC, known_at DESC, model_version DESC, run_id DESC"
     rows = conn.execute(sql, params).fetchall()
     result: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -97,15 +83,42 @@ def _stored_outputs(conn, kinds: tuple[str, ...], as_of: str | None) -> list[dic
         if row["kind"] in seen:
             continue
         seen.add(row["kind"])
+        output = json.loads(row["outputs_json"])
+        components = output.get("components", {})
+        expired = [
+            key for key, axis in components.items()
+            if isinstance(axis, dict) and axis.get("fresh_through", day) < day
+        ]
+        # v1 did not record the period used to determine its confidence.
+        legacy = row["model_version"] == "macro-state-v1"
+        if legacy:
+            expired = list(output.get("axes", {}))
+        missing = json.loads(row["missing_json"])
+        confidence = row["confidence"]
+        contributions = json.loads(row["contributions_json"])
+        if legacy or (expired and row["as_of"] < day):
+            missing = sorted(set(missing) | set(expired))
+            confidence = "low"
+            output.update(
+                state="unknown", status="unverified" if legacy else "stale", confidence=confidence,
+                missing=missing,
+                freshness_reason="legacy_freshness_unverified" if legacy else "observation_overdue",
+            )
+            if output.get("mechanism"):
+                output["mechanism"] = contributions["mechanism"] = "unknown"
+            for axis in expired:
+                components[axis]["status"] = "unverified" if legacy else "stale"
+                output["axes"][axis] = contributions[axis] = "unknown"
+            output["contributions"] = contributions
         result.append({
             "kind": row["kind"],
             "as_of": row["as_of"],
             "known_at": row["known_at"],
             "model_version": row["model_version"],
-            "output": json.loads(row["outputs_json"]),
-            "contributions": json.loads(row["contributions_json"]),
-            "missing": json.loads(row["missing_json"]),
-            "confidence": row["confidence"],
+            "output": output,
+            "contributions": contributions,
+            "missing": missing,
+            "confidence": confidence,
         })
     return result
 

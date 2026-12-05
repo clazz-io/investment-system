@@ -19,7 +19,10 @@
 {% endif %}
 
 <section class="card">
-  <h2>持仓（快照 {{ snapshot_date or '—' }}）</h2>
+  <h2>持仓</h2>
+  <p>查询日 {{ as_of }} · 起始快照 {{ snapshot_date or '—' }}</p>
+  {% if holdings_status == 'retrospective' %}<p>快照在查询截止后登记，仅供事后核对。</p>{% endif %}
+  {% if holdings_status == 'rebuilt' %}<p>已按账本重建，本期交易覆盖待快照核对。</p>{% endif %}
   {% if positions %}
   <table class="table">
     <thead><tr>
@@ -41,6 +44,6 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted">无持仓数据。</p>{% endif %}
+  {% else %}<p class="muted">{{ '按已导入记录无持仓。' if holdings_status in ('verified','rebuilt','retrospective') else '持仓资料不足，当前数量未知。' }}</p>{% endif %}
 </section>
 {% endblock %}

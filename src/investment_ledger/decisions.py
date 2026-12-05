@@ -10,12 +10,15 @@ from pathlib import Path
 from typing import Mapping
 from zoneinfo import ZoneInfo
 
+from .app.calendar import execution_cutoff, latest_completed_daily_bar_date, utc_instant, verified_session_days
+from .app.uow import write_unit
+from .cockpit_history import active_rule_id_at
 from .comparison_models import DecisionFreezeResult, DecisionOrder, TRACKS
 from .ids import sha256_bytes, stable_id
-from .locks import exclusive_lock
+from .replay import market_inputs_at
 
 
-_LOCK_TIMEOUT_SECONDS = 10.0
+_DEADLINE_RULE = "sse-next-session-0915-v1"
 _ACTIONS = frozenset(("hold", "buy", "add", "trim", "exit", "repay_debt"))
 _TRADE_TYPES = frozenset(("swing", "position", "long_term", "execution", "risk_exit"))
 _PERMISSIONS = frozenset(("allowed", "partial", "blocked", "unverified"))
@@ -57,15 +60,6 @@ def _canonical_json(value: object) -> str:
         return item
 
     return json.dumps(normalize(value), ensure_ascii=True, sort_keys=True, separators=(",", ":"))
-
-
-def _database_lock_path(conn: sqlite3.Connection) -> Path:
-    rows = conn.execute("PRAGMA database_list").fetchall()
-    main = next((row for row in rows if row[1] == "main"), None)
-    if main is None or not main[2]:
-        raise ValueError("decision freeze requires a file-backed database for process locking")
-    database_path = Path(main[2]).expanduser().resolve()
-    return database_path.with_name(f"{database_path.name}.lock")
 
 
 def _date(value: object, field: str) -> str:
@@ -300,6 +294,32 @@ def _validate_and_normalize(packet: dict[str, object]) -> dict[str, object]:
     }
 
 
+def _decision_inputs_at(
+    conn: sqlite3.Connection, universe_id: str, rule_id: str, cutoff: datetime, session: str,
+) -> tuple[sqlite3.Row, sqlite3.Row]:
+    snapshot = conn.execute(
+        "SELECT account_id, holdings_as_of, content_sha256, week_start, cutoff_ts, created_at "
+        "FROM universe_snapshots WHERE snapshot_id = ?", (universe_id,),
+    ).fetchone()
+    if snapshot is None:
+        raise ValueError("unknown universe_snapshot_id")
+    if (
+        snapshot["holdings_as_of"] > latest_completed_daily_bar_date(conn, cutoff).isoformat() or snapshot["week_start"] > session
+        or _timestamp(snapshot["cutoff_ts"], "universe cutoff_ts") > cutoff
+        or _timestamp(snapshot["created_at"], "universe created_at") > cutoff
+    ):
+        raise ValueError("universe snapshot was unavailable or inapplicable at the decision cutoff")
+    rule = conn.execute("SELECT rules_json, created_at FROM rule_versions WHERE rule_id = ?", (rule_id,)).fetchone()
+    if rule is None:
+        raise ValueError("unknown rule_id")
+    if _timestamp(rule["created_at"], "rule created_at") > cutoff:
+        raise ValueError("rule version was unavailable at the decision cutoff")
+    active_id = active_rule_id_at(conn, "risk", cutoff.isoformat())
+    if active_id is not None and active_id != rule_id:
+        raise ValueError("rule version differs from the active risk rule at the decision cutoff")
+    return snapshot, rule
+
+
 def _load_result(conn: sqlite3.Connection, batch_id: str, duplicate: bool) -> DecisionFreezeResult:
     batch = conn.execute("SELECT status, verification_status FROM decision_batches WHERE batch_id = ?", (batch_id,)).fetchone()
     if batch is None:
@@ -478,13 +498,9 @@ def freeze_decision_packet_bytes(
     received = _timestamp(received_at, "received_at")
     received_text = _timestamp_text(received_at, "received_at")
     if manage_transaction:
-        with exclusive_lock(_database_lock_path(conn), _LOCK_TIMEOUT_SECONDS):
-            return _freeze_decision_locked(
-                conn, packet_bytes, received, received_text, True, decided_by
-            )
-    return _freeze_decision_locked(
-        conn, packet_bytes, received, received_text, False, decided_by
-    )
+        with write_unit(conn):
+            return _freeze_decision_locked(conn, packet_bytes, received, received_text, decided_by)
+    return _freeze_decision_locked(conn, packet_bytes, received, received_text, decided_by)
 
 
 def _freeze_decision_locked(
@@ -492,7 +508,6 @@ def _freeze_decision_locked(
     packet_bytes: bytes,
     received: datetime,
     received_text: str,
-    manage_transaction: bool,
     decided_by: str | None,
 ) -> DecisionFreezeResult:
     try:
@@ -503,21 +518,39 @@ def _freeze_decision_locked(
         raise ValueError("decision packet must be an object")
     input_sha256 = sha256_bytes(packet_bytes)
     exact = conn.execute(
-        "SELECT batch_id FROM decision_batches WHERE input_sha256 = ? ORDER BY created_at LIMIT 1",
+        "SELECT batch_id, generation_json, created_at FROM decision_batches WHERE input_sha256 = ? ORDER BY created_at LIMIT 1",
         (input_sha256,),
     ).fetchone()
-    if exact is not None:
+    if exact is not None and json.loads(exact["generation_json"]).get("deadline_rule") == _DEADLINE_RULE:
+        # Its first receipt was already checked against these frozen inputs.
         return _load_result(conn, exact["batch_id"], True)
     normalized = _validate_and_normalize(packet)
-    snapshot = conn.execute("SELECT account_id FROM universe_snapshots WHERE snapshot_id = ?", (normalized["universe_snapshot_id"],)).fetchone()
-    if snapshot is None:
-        raise ValueError("unknown universe_snapshot_id")
-    if conn.execute("SELECT 1 FROM rule_versions WHERE rule_id = ?", (normalized["rule_id"],)).fetchone() is None:
-        raise ValueError("unknown rule_id")
+    as_of = normalized["as_of_date"]
+    cutoff = _timestamp(normalized["cutoff_ts"], "cutoff_ts")
+    session = date.fromisoformat(normalized["next_session_date"])
+    snapshot, _ = _decision_inputs_at(
+        conn, normalized["universe_snapshot_id"], normalized["rule_id"], cutoff, session.isoformat(),
+    )
+    deadline = execution_cutoff(session)
+    if _timestamp(normalized["execution_cutoff_ts"], "execution_cutoff_ts") != deadline:
+        raise ValueError("execution_cutoff_ts must match the next session's 09:15 Asia/Shanghai deadline")
+    first_receipt = received if exact is None else _timestamp(exact["created_at"], "stored received_at")
+    if first_receipt < cutoff:
+        raise ValueError("received_at precedes the decision evidence cutoff")
+    days = verified_session_days(conn, date.fromisoformat(as_of), session)
+    if not days:
+        raise ValueError("calendar_unverified: cannot establish the next session or classify receipt as on time or late")
+    if exact is not None:
+        historical = _load_result(conn, exact["batch_id"], True)
+        if (first_receipt > deadline) != (historical.status == "late"):
+            raise ValueError("historical receipt conflicts with the stored decision timing")
+        return historical
+    normalized["generation"]["deadline_rule"] = _DEADLINE_RULE
+    normalized["generation"]["calendar_sha256"] = sha256_bytes(_canonical_json([dict(day) for day in days]).encode("utf-8"))
     eligible_symbols = {row["symbol"] for row in conn.execute(
         "SELECT symbol FROM universe_members WHERE snapshot_id = ? AND eligible = 1", (normalized["universe_snapshot_id"],)
     )}
-    late = received > _timestamp(normalized["execution_cutoff_ts"], "execution_cutoff_ts")
+    late = received > deadline
     prepared = [_order_safety(
         order, normalized["evidence"], normalized["evidence_ids"], eligible_symbols,
         snapshot["account_id"], normalized["as_of_date"], late
@@ -536,71 +569,62 @@ def _freeze_decision_locked(
         return _load_result(conn, existing["batch_id"], True)
     supersedes = normalized["supersedes_batch_id"]
     tracks = set(normalized["tracks"])
-    if manage_transaction:
-        conn.execute("BEGIN IMMEDIATE")
-    try:
-        slots = []
-        if not late:
-            slots = conn.execute(
-                "SELECT track, batch_id FROM decision_active_slots WHERE as_of_date = ?", (normalized["as_of_date"],)
-            ).fetchall()
-        if supersedes is not None:
-            target = conn.execute(
-                "SELECT as_of_date, status FROM decision_batches WHERE batch_id = ?", (supersedes,)
-            ).fetchone()
-            if target is None or target["as_of_date"] != normalized["as_of_date"] or target["status"] != "ready":
-                raise ValueError("invalid supersedes_batch_id")
-            old_tracks = _stored_batch_tracks(conn, supersedes)
-            if tracks != old_tracks:
-                raise ValueError("replacement tracks must equal superseded batch tracks")
-            if not late and any(row["batch_id"] != supersedes and row["track"] in tracks for row in slots):
-                raise ValueError("conflicting active decision batch")
-        elif not late and any(row["track"] in tracks for row in slots):
+    slots = []
+    if not late:
+        slots = conn.execute(
+            "SELECT track, batch_id FROM decision_active_slots WHERE as_of_date = ?", (normalized["as_of_date"],)
+        ).fetchall()
+    if supersedes is not None:
+        target = conn.execute(
+            "SELECT as_of_date, status FROM decision_batches WHERE batch_id = ?", (supersedes,)
+        ).fetchone()
+        if target is None or target["as_of_date"] != normalized["as_of_date"] or target["status"] != "ready":
+            raise ValueError("invalid supersedes_batch_id")
+        old_tracks = _stored_batch_tracks(conn, supersedes)
+        if tracks != old_tracks:
+            raise ValueError("replacement tracks must equal superseded batch tracks")
+        if not late and any(row["batch_id"] != supersedes and row["track"] in tracks for row in slots):
             raise ValueError("conflicting active decision batch")
-        for evidence, evidence_id in zip(normalized["evidence"], normalized["evidence_ids"], strict=True):
-            conn.execute(
-                "INSERT INTO decision_snapshots(snapshot_id, as_of_date, available_at, scope_type, scope_id, signal_type, "
-                "payload_json, verification_status, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(snapshot_id) DO NOTHING",
-                (evidence_id, evidence["as_of_date"], evidence["available_at"], evidence["scope_type"], evidence["scope_id"],
-                 evidence["signal_type"], _canonical_json(evidence["payload"]), evidence["verification_status"], evidence["source"]),
-            )
+    elif not late and any(row["track"] in tracks for row in slots):
+        raise ValueError("conflicting active decision batch")
+    for evidence, evidence_id in zip(normalized["evidence"], normalized["evidence_ids"], strict=True):
         conn.execute(
-            "INSERT INTO decision_batches(batch_id, as_of_date, cutoff_ts, execution_cutoff_ts, next_session_date, "
-            "universe_snapshot_id, rule_id, intent_source, model_provider, model_id, generation_json, input_sha256, "
-            "output_sha256, packet_json, schema_version, verification_status, status, supersedes_batch_id, decided_by, created_at) "
-            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (batch_id, normalized["as_of_date"], normalized["cutoff_ts"], normalized["execution_cutoff_ts"],
-             normalized["next_session_date"], normalized["universe_snapshot_id"], normalized["rule_id"], normalized["intent_source"],
-             normalized["model_provider"], normalized["model_id"], _canonical_json(normalized["generation"]), input_sha256,
-             output_sha256, packet_bytes.decode("utf-8"), normalized["schema_version"], batch_verification, batch_status, supersedes,
-             decided_by, received_text),
+            "INSERT INTO decision_snapshots(snapshot_id, as_of_date, available_at, scope_type, scope_id, signal_type, "
+            "payload_json, verification_status, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(snapshot_id) DO NOTHING",
+            (evidence_id, evidence["as_of_date"], evidence["available_at"], evidence["scope_type"], evidence["scope_id"],
+             evidence["signal_type"], _canonical_json(evidence["payload"]), evidence["verification_status"], evidence["source"]),
         )
-        for order, reasons, permission, order_status, evidence_ids in prepared:
-            decision_id = stable_id("decision", batch_id, order["track"], order["sequence_no"])
+    conn.execute(
+        "INSERT INTO decision_batches(batch_id, as_of_date, cutoff_ts, execution_cutoff_ts, next_session_date, "
+        "universe_snapshot_id, rule_id, intent_source, model_provider, model_id, generation_json, input_sha256, "
+        "output_sha256, packet_json, schema_version, verification_status, status, supersedes_batch_id, decided_by, created_at) "
+        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (batch_id, normalized["as_of_date"], normalized["cutoff_ts"], normalized["execution_cutoff_ts"],
+         normalized["next_session_date"], normalized["universe_snapshot_id"], normalized["rule_id"], normalized["intent_source"],
+         normalized["model_provider"], normalized["model_id"], _canonical_json(normalized["generation"]), input_sha256,
+         output_sha256, packet_bytes.decode("utf-8"), normalized["schema_version"], batch_verification, batch_status, supersedes,
+         decided_by, received_text),
+    )
+    for order, reasons, permission, order_status, evidence_ids in prepared:
+        decision_id = stable_id("decision", batch_id, order["track"], order["sequence_no"])
+        conn.execute(
+            "INSERT INTO decision_orders(decision_id, batch_id, track, sequence_no, symbol, action, trade_type, permission, "
+            "target_weight, max_weight, risk_budget_r, stress_stop_price, max_open_gap_pct, logic_invalidation, valid_from, "
+            "valid_until, reason_codes_json, evidence_snapshot_ids_json, verification_status) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (decision_id, batch_id, order["track"], order["sequence_no"], order["symbol"], order["action"], order["trade_type"], permission,
+             *(_decimal_text(order[key]) for key in _DECIMAL_KEYS), order["logic_invalidation"], order["valid_from"], order["valid_until"],
+             _canonical_json(reasons), _canonical_json(evidence_ids), order_status),
+        )
+    if supersedes is not None and not late:
+        conn.execute("DELETE FROM decision_active_slots WHERE batch_id = ?", (supersedes,))
+        conn.execute("UPDATE decision_batches SET status = 'superseded' WHERE batch_id = ?", (supersedes,))
+    if not late:
+        for track in tracks:
             conn.execute(
-                "INSERT INTO decision_orders(decision_id, batch_id, track, sequence_no, symbol, action, trade_type, permission, "
-                "target_weight, max_weight, risk_budget_r, stress_stop_price, max_open_gap_pct, logic_invalidation, valid_from, "
-                "valid_until, reason_codes_json, evidence_snapshot_ids_json, verification_status) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (decision_id, batch_id, order["track"], order["sequence_no"], order["symbol"], order["action"], order["trade_type"], permission,
-                 *(_decimal_text(order[key]) for key in _DECIMAL_KEYS), order["logic_invalidation"], order["valid_from"], order["valid_until"],
-                 _canonical_json(reasons), _canonical_json(evidence_ids), order_status),
+                "INSERT INTO decision_active_slots(as_of_date, track, batch_id) VALUES(?, ?, ?)",
+                (normalized["as_of_date"], track, batch_id),
             )
-        if supersedes is not None and not late:
-            conn.execute("DELETE FROM decision_active_slots WHERE batch_id = ?", (supersedes,))
-            conn.execute("UPDATE decision_batches SET status = 'superseded' WHERE batch_id = ?", (supersedes,))
-        if not late:
-            for track in tracks:
-                conn.execute(
-                    "INSERT INTO decision_active_slots(as_of_date, track, batch_id) VALUES(?, ?, ?)",
-                    (normalized["as_of_date"], track, batch_id),
-                )
-        if manage_transaction:
-            conn.commit()
-    except Exception:
-        if manage_transaction:
-            conn.rollback()
-        raise
     return _load_result(conn, batch_id, False)
 
 
@@ -643,14 +667,6 @@ def record_evidence_snapshot(
          entry["signal_type"], _canonical_json(entry["payload"]), entry["verification_status"], entry["source"]),
     )
     return snapshot_id, cursor.rowcount > 0
-
-
-def _latest_snapshot_date(conn: sqlite3.Connection, account_id: str, as_of_date: str) -> str | None:
-    row = conn.execute(
-        "SELECT MAX(as_of_date) AS as_of_date FROM account_snapshots WHERE account_id = ? AND as_of_date <= ?",
-        (account_id, as_of_date),
-    ).fetchone()
-    return None if row is None else row["as_of_date"]
 
 
 def _source_hash(value: str) -> str:
@@ -766,14 +782,9 @@ def prepare_decision_context(
     if cutoff.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat() != as_of_date:
         raise ValueError("cutoff_ts Asia/Shanghai date must equal as_of_date")
     next_session_date = _date(next_session_date, "next_session_date")
-    snapshot = conn.execute(
-        "SELECT account_id, holdings_as_of, content_sha256 FROM universe_snapshots WHERE snapshot_id = ?", (universe_snapshot_id,)
-    ).fetchone()
-    if snapshot is None:
-        raise ValueError("unknown universe_snapshot_id")
-    rule = conn.execute("SELECT rules_json FROM rule_versions WHERE rule_id = ?", (rule_id,)).fetchone()
-    if rule is None:
-        raise ValueError("unknown rule_id")
+    snapshot, rule = _decision_inputs_at(conn, universe_snapshot_id, rule_id, cutoff, next_session_date)
+    session = date.fromisoformat(next_session_date)
+    calendar_verified = bool(verified_session_days(conn, date.fromisoformat(as_of_date), session))
     try:
         rules = _project_rules(json.loads(rule["rules_json"]))
     except json.JSONDecodeError:
@@ -785,43 +796,39 @@ def prepare_decision_context(
     eligible_symbols = [row["symbol"] for row in members if row["eligible"]]
     account_id = snapshot["account_id"]
 
-    def portfolio(snapshot_date: str | None) -> dict[str, object]:
-        if snapshot_date is None:
-            return {"as_of_date": None, "summary": {}, "positions": []}
+    closing_date = latest_completed_daily_bar_date(conn, cutoff).isoformat()
+    quotes, class_rows = market_inputs_at(conn, as_of_date, tuple(eligible_symbols), cutoff, last_quote_day=closing_date)
+    prices = {}
+    for symbol, row in quotes.items():
+        item = dict(row)
+        del item["symbol"]
+        item["source_sha256"] = _source_hash(item.pop("source"))
+        prices[symbol] = item
+    classifications = {symbol: _project_classification(row) for symbol, row in class_rows.items()}
+
+    def portfolio(day: str, *, exact: bool) -> dict[str, object]:
+        comparison = "=" if exact else "<="
         header = conn.execute(
-            "SELECT net_asset, cash, debt, stock_market_value, maintenance_ratio, verification_status FROM account_snapshots "
-            "WHERE account_id = ? AND as_of_date = ?", (account_id, snapshot_date)
+            "SELECT s.as_of_date, s.source_batch_id, s.net_asset, s.cash, s.debt, s.stock_market_value, "
+            "s.maintenance_ratio, s.verification_status FROM account_snapshots s "
+            "JOIN import_batches b ON b.batch_id=s.source_batch_id AND b.account_id=s.account_id "
+            f"WHERE s.account_id=? AND s.as_of_date {comparison} ? AND b.status='success' AND utc_instant(b.imported_at)<=? "
+            "ORDER BY s.as_of_date DESC LIMIT 1", (account_id, day, utc_instant(cutoff_ts)),
         ).fetchone()
         if header is None:
             return {"as_of_date": None, "summary": {}, "positions": []}
+        summary = dict(header)
+        snapshot_date = summary.pop("as_of_date")
+        batch_id = summary.pop("source_batch_id")
         positions = [dict(row) for row in conn.execute(
             "SELECT symbol, quantity, available_quantity, average_cost, market_price, market_value, financed_quantity, "
-            "financed_debt, verification_status FROM account_snapshot_positions WHERE account_id = ? AND as_of_date = ? ORDER BY symbol",
-            (account_id, snapshot_date),
+            "financed_debt, verification_status FROM account_snapshot_positions "
+            "WHERE account_id=? AND as_of_date=? AND source_batch_id=? ORDER BY symbol", (account_id, snapshot_date, batch_id),
         )]
-        return {"as_of_date": snapshot_date, "summary": dict(header), "positions": positions}
+        return {"as_of_date": snapshot_date, "summary": summary, "positions": positions}
 
-    opening = portfolio(snapshot["holdings_as_of"] if snapshot["holdings_as_of"] <= as_of_date else None)
-    current = portfolio(_latest_snapshot_date(conn, account_id, as_of_date))
-    prices: dict[str, object] = {}
-    classifications: dict[str, object] = {}
-    for symbol in eligible_symbols:
-        price = conn.execute(
-            "SELECT trade_date, open, high, low, close, volume, adjustment, source FROM market_prices "
-            "WHERE symbol = ? AND trade_date <= ? ORDER BY trade_date DESC LIMIT 1", (symbol, as_of_date)
-        ).fetchone()
-        if price is not None:
-            item = dict(price)
-            item["source_sha256"] = _source_hash(item.pop("source"))
-            prices[symbol] = item
-        classification = conn.execute(
-            "SELECT valid_from, valid_to, stock_type, framework_bucket, industry, industry_chain, profit_driver, trade_risk, "
-            "verification_status, source FROM instrument_classifications WHERE symbol = ? AND valid_from <= ? "
-            "AND (valid_to IS NULL OR valid_to >= ?) ORDER BY valid_from DESC, classification_id DESC LIMIT 1",
-            (symbol, as_of_date, as_of_date),
-        ).fetchone()
-        if classification is not None:
-            classifications[symbol] = _project_classification(classification)
+    opening = portfolio(snapshot["holdings_as_of"], exact=True)
+    current = portfolio(closing_date, exact=False)
     latest: dict[tuple[str, str, str], tuple[datetime, dict[str, object], str, bool]] = {}
     for row in conn.execute(
         "SELECT snapshot_id, as_of_date, available_at, scope_type, scope_id, signal_type, payload_json, verification_status, source "
@@ -877,6 +884,12 @@ def prepare_decision_context(
         classification_gate = latest.get(("symbol", symbol, "classification_gate"))
         classification_ok = classification_gate is not None and classification_gate[1]["verification_status"] == "verified" and classification_gate[1]["payload"].get("status") in {"verified", "green"}
         missing: list[str] = []
+        if symbol not in prices:
+            missing.append("price_known_by_cutoff")
+        if symbol not in classifications:
+            missing.append("classification_known_by_cutoff")
+        if current["as_of_date"] is None or opening["as_of_date"] is None:
+            missing.append("snapshot_known_by_cutoff")
         if not account_ok:
             missing.append("account_gate")
         if not classification_ok:
@@ -884,6 +897,9 @@ def prepare_decision_context(
         missing_evidence[symbol] = missing
     context: dict[str, object] = {
         "as_of_date": as_of_date, "cutoff_ts": cutoff_ts, "next_session_date": next_session_date,
+        "input_basis": "recorded_by_evidence_cutoff",
+        "calendar_status": "verified" if calendar_verified else "calendar_unverified",
+        "execution_cutoff_ts": execution_cutoff(session).isoformat() if calendar_verified else None,
         "universe_snapshot_id": universe_snapshot_id, "universe_sha256": snapshot["content_sha256"],
         "rule_id": rule_id,
         "universe_members": members, "opening_portfolio": opening, "current_portfolio": current, "prices": prices,

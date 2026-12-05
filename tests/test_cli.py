@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime
 from dataclasses import dataclass
 from io import StringIO
 from pathlib import Path
@@ -17,6 +18,7 @@ from investment_ledger.cli import (
     _write_json,
     main,
 )
+from investment_ledger.db import SCHEMA_VERSION
 from investment_ledger.comparison_reports import write_comparison_reports
 from investment_ledger.scoring import load_scoring_config
 
@@ -136,7 +138,7 @@ class CliTests(unittest.TestCase):
         code, output, error = self.run_cli("init", "--db", str(self.db))
         self.assertEqual(0, code, error)
         self.assertTrue(self.db.exists())
-        self.assertIn("schema_version=5", output)
+        self.assertIn(f"schema_version={SCHEMA_VERSION}", output)
 
         code, output, error = self.run_cli("validate", "--db", str(self.db))
         self.assertEqual(0, code, error)
@@ -619,19 +621,27 @@ class CliTests(unittest.TestCase):
             encoding="utf-8",
         )
         config = Path(__file__).parents[1] / "config" / "comparison-v1.json"
-        universe_payload = self.assert_json_success(self.run_cli(
-            "freeze-universe", "--db", str(self.db), "--account", "a1",
-            "--week-start", "2026-08-10", "--cutoff", "2026-08-08T20:00:00+08:00",
-            "--holdings-as-of", "2026-08-08", "--watchlist", str(watchlist),
-            "--config", str(config),
-        ))
+        calendar = self.write_csv("sessions.csv", ["exchange","trade_date","is_open"],
+                                  [{"exchange":"SSE", "trade_date":"2026-08-11", "is_open":"1"}])
+        result = self.assert_json_success(self.run_cli("import-calendar", "--db", str(self.db), "--file", str(calendar),
+                                                      "--source", "synthetic-calendar", "--verification-status", "verified"))
+        self.assertEqual({"rows": 1, "verification_status": "verified"}, result)
+        with patch("investment_ledger.universe._utc_now", return_value="2026-08-09T12:00:00Z"):
+            universe_payload = self.assert_json_success(self.run_cli(
+                "freeze-universe", "--db", str(self.db), "--account", "a1",
+                "--week-start", "2026-08-10", "--cutoff", "2026-08-08T20:00:00+08:00",
+                "--holdings-as-of", "2026-08-08", "--watchlist", str(watchlist),
+                "--config", str(config),
+            ))
         context_path = self.root / "decision-context.json"
-        context_payload = self.assert_json_success(self.run_cli(
-            "prepare-decisions", "--db", str(self.db), "--universe-id",
-            str(universe_payload["snapshot_id"]), "--as-of", "2026-08-10",
-            "--next-session", "2026-08-11", "--rules", str(self.rules),
-            "--out", str(context_path),
-        ))
+        with patch("investment_ledger.cli.datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat("2026-08-10T01:00:00+00:00")
+            context_payload = self.assert_json_success(self.run_cli(
+                "prepare-decisions", "--db", str(self.db), "--universe-id",
+                str(universe_payload["snapshot_id"]), "--as-of", "2026-08-10",
+                "--next-session", "2026-08-11", "--rules", str(self.rules),
+                "--out", str(context_path),
+            ))
         self.assertEqual(str(context_path.resolve()), context_payload["output"])
         self.assertTrue(context_path.exists())
 
@@ -650,10 +660,11 @@ class CliTests(unittest.TestCase):
             "evidence": [],
             "orders": [],
         }), encoding="utf-8")
-        decision_payload = self.assert_json_success(self.run_cli(
-            "freeze-decisions", "--db", str(self.db), "--file", str(packet),
-            "--received-at", "2026-08-10T16:00:00+08:00",
-        ))
+        with patch("investment_ledger.app.ports.SystemClock.now", return_value=datetime.fromisoformat("2026-08-10T08:00:00+00:00")):
+            decision_payload = self.assert_json_success(self.run_cli(
+                "freeze-decisions", "--db", str(self.db), "--file", str(packet),
+                "--received-at", "2026-08-10T16:00:00+08:00",
+            ))
         self.assertEqual("ready", decision_payload["status"])
 
     def test_compare_weekly_score_and_json_validation_commands(self) -> None:

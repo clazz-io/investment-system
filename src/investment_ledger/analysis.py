@@ -14,6 +14,8 @@ from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Mapping, Sequence
 
+from .app.calendar import latest_completed_daily_bar_date, register_utc_clock, utc_instant
+from .cockpit_history import end_of_day
 from .db import import_transaction
 from .decisions import record_evidence_snapshot
 from .ids import sha256_bytes, stable_id
@@ -359,42 +361,16 @@ class SeriesView:
         return None  # volume scoring lives in _volume_score inputs
 
 
-def _series(conn: sqlite3.Connection, symbol: str, as_of: str, limit: int) -> tuple[tuple[str, Decimal], ...] | None:
-    rows = conn.execute(
-        "SELECT trade_date, close FROM market_prices WHERE symbol = ? AND trade_date <= ? "
-        "ORDER BY trade_date DESC, CASE WHEN adjustment = 'qfq' THEN 0 ELSE 1 END LIMIT ?",
-        (symbol, as_of, limit),
+def _visible_bars(conn: sqlite3.Connection, symbol: str, as_of: str, cutoff: str,
+                  limit: int, *, with_volume: bool = False) -> list[sqlite3.Row]:
+    valid_volume = " AND volume IS NOT NULL" if with_volume else ""
+    return conn.execute(
+        "WITH visible AS (SELECT trade_date, close, volume, ROW_NUMBER() OVER ("
+        "PARTITION BY trade_date ORDER BY CASE WHEN adjustment='qfq' THEN 0 ELSE 1 END, adjustment) AS rn "
+        "FROM market_prices WHERE symbol=? AND trade_date<=? AND utc_instant(ingested_at)<=?) "
+        f"SELECT trade_date,close,volume FROM visible WHERE rn=1{valid_volume} ORDER BY trade_date DESC LIMIT ?",
+        (symbol, as_of, cutoff, limit),
     ).fetchall()
-    if not rows:
-        return None
-    seen: dict[str, Decimal] = {}
-    for row in rows:
-        seen.setdefault(row["trade_date"], Decimal(row["close"]))
-    return tuple(sorted(seen.items()))
-
-
-def _has_volume(conn: sqlite3.Connection, symbol: str, as_of: str) -> bool:
-    row = conn.execute(
-        "SELECT 1 FROM market_prices WHERE symbol = ? AND trade_date <= ? "
-        "AND volume IS NOT NULL LIMIT 1",
-        (symbol, as_of),
-    ).fetchone()
-    return row is not None
-
-
-def _avg_volume(conn: sqlite3.Connection, symbol: str, as_of: str, bars: int) -> Decimal | None:
-    rows = conn.execute(
-        "SELECT volume FROM market_prices WHERE symbol = ? AND trade_date <= ? "
-        "AND volume IS NOT NULL ORDER BY trade_date DESC LIMIT ?",
-        (symbol, as_of, bars),
-    ).fetchall()
-    if len(rows) < bars:
-        return None
-    try:
-        total = sum((Decimal(row["volume"]) for row in rows), start=Decimal("0"))
-    except InvalidOperation:
-        return None
-    return total / Decimal(bars)
 
 
 def _equal_weight_return(series_by_symbol: Mapping[str, tuple[tuple[str, Decimal], ...] | None], bars: int) -> tuple[Decimal | None, int, int]:
@@ -514,20 +490,36 @@ def score_leadership(
     }
 
 
+def _score_cutoff(conn: sqlite3.Connection, as_of: str, known_at: str | None) -> str:
+    day = date.fromisoformat(as_of)
+    cutoff = utc_instant(known_at or end_of_day(day).isoformat())
+    if cutoff is None:
+        raise ValueError("sector score cutoff requires a timezone")
+    if day > latest_completed_daily_bar_date(conn, datetime.fromisoformat(cutoff)):
+        raise ValueError("sector close is unavailable at the requested cutoff")
+    register_utc_clock(conn)
+    return cutoff
+
+
 def score_flows(
-    conn: sqlite3.Connection,
-    symbols: Sequence[str],
-    as_of: str,
-    sector_r5: Decimal | None,
+    conn: sqlite3.Connection, symbols: Sequence[str], as_of: str,
+    sector_r5: Decimal | None, *, known_at: str | None = None,
 ) -> tuple[int | None, dict[str, object]]:
+    cutoff = _score_cutoff(conn, as_of, known_at)
     ratios: list[Decimal] = []
-    volume_available = 0
     for symbol in symbols:
-        short = _avg_volume(conn, symbol, as_of, 5)
-        long = _avg_volume(conn, symbol, as_of, 20)
-        if short is not None and long is not None and long > 0 and _has_volume(conn, symbol, as_of):
+        bars = _visible_bars(conn, symbol, as_of, cutoff, 20, with_volume=True)
+        if len(bars) < 20:
+            continue
+        try:
+            volumes = [Decimal(row["volume"]) for row in bars]
+        except InvalidOperation:
+            continue
+        short = sum(volumes[:5]) / Decimal(5)
+        long = sum(volumes) / Decimal(20)
+        if long > 0:
             ratios.append(short / long)
-            volume_available += 1
+    volume_available = len(ratios)
     if not ratios or volume_available < max(1, int(len(symbols) * 0.5)) or sector_r5 is None:
         return None, {"volume_covered": volume_available, "universe": len(symbols),
                       "missing": "volume_data_insufficient"}
@@ -553,22 +545,30 @@ def compute_sector_scores(
     benchmark_id: str,
     as_of: str,
     fundamentals: int | None,
+    known_at: str | None = None,
 ) -> tuple[SectorScores, dict[str, object], tuple[str, ...]]:
     """Compute the five dimension scores from market_prices; fundamentals are
     manual input (None = unverified, never silently 1)."""
-    def members_of(parent_id: str) -> dict[str, tuple[tuple[str, Decimal], ...] | None]:
+    cutoff = _score_cutoff(conn, as_of, known_at)
+
+    def members_of(parent_id: str) -> dict[str, list[sqlite3.Row]]:
         rows = conn.execute(
             "SELECT symbol FROM analysis_sector_members WHERE sector_id = ? "
             "AND valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?)",
             (parent_id, as_of, as_of),
         ).fetchall()
         return {
-            row["symbol"]: _series(conn, row["symbol"], as_of, 60)
+            row["symbol"]: _visible_bars(conn, row["symbol"], as_of, cutoff, 60)
             for row in rows
         }
 
-    sector_series = members_of(sector_id)
-    benchmark_series = members_of(benchmark_id)
+    def closes(members):
+        return {symbol: tuple((row["trade_date"], Decimal(row["close"])) for row in reversed(bars))
+                for symbol, bars in members.items()}
+
+    sector_bars = members_of(sector_id)
+    sector_series = closes(sector_bars)
+    benchmark_series = closes(members_of(benchmark_id))
     if not sector_series:
         raise ValueError(f"sector {sector_id} has no members valid at {as_of}")
     if not benchmark_series:
@@ -589,11 +589,8 @@ def compute_sector_scores(
     )
     member_items = sorted(sector_series.items())
     prev_pct = None
-    prev_row = conn.execute(
-        "SELECT scores_json, evidence_json FROM analysis_sector_states "
-        "WHERE sector_id = ? AND as_of < ? ORDER BY as_of DESC LIMIT 1",
-        (sector_id, as_of),
-    ).fetchone()
+    prior = _state_history(conn, sector_id, as_of, cutoff, 1)
+    prev_row = prior[0] if prior else None
     if prev_row is not None:
         try:
             prev_pct_raw = json.loads(prev_row["evidence_json"]).get("breadth", {}).get("above_ma20_pct")
@@ -603,7 +600,7 @@ def compute_sector_scores(
             prev_pct = None
     breadth_score, breadth_evidence = score_breadth(member_items, prev_pct)
     leadership_score, leadership_evidence = score_leadership(member_items, br20)
-    flows_score, flows_evidence = score_flows(conn, sorted(sector_series), as_of, sr5)
+    flows_score, flows_evidence = score_flows(conn, sorted(sector_bars), as_of, sr5, known_at=cutoff)
 
     missing_notes: list[str] = []
     if fundamentals is None:
@@ -720,12 +717,17 @@ class SectorAnalysisOutcome:
 
 
 def _state_history(
-    conn: sqlite3.Connection, sector_id: str, as_of: str, limit: int
+    conn: sqlite3.Connection, sector_id: str, as_of: str, cutoff: str, limit: int,
+    *, same_day: bool = False,
 ) -> list[sqlite3.Row]:
+    operator = "=" if same_day else "<"
     return conn.execute(
-        "SELECT * FROM analysis_sector_states WHERE sector_id = ? AND as_of < ? "
-        "ORDER BY as_of DESC LIMIT ?",
-        (sector_id, as_of, limit),
+        "WITH versions AS (SELECT * FROM analysis_sector_states UNION ALL "
+        "SELECT * FROM analysis_sector_state_history), visible AS (SELECT *, ROW_NUMBER() OVER ("
+        "PARTITION BY as_of ORDER BY utc_instant(known_at) DESC) AS rn FROM versions "
+        f"WHERE sector_id=? AND as_of {operator} ? AND utc_instant(known_at)<=?) "
+        "SELECT * FROM visible WHERE rn=1 ORDER BY as_of DESC LIMIT ?",
+        (sector_id, as_of, cutoff, limit),
     ).fetchall()
 
 
@@ -776,12 +778,18 @@ def analyze_sector(
         benchmark_id = sector["benchmark_id"]
         if not benchmark_id:
             raise ValueError(f"sector {sector_id} has no fixed benchmark")
-        history = _state_history(conn, sector_id, as_of, 8)
+        cutoff = utc_instant(known_at)
+        if cutoff is None:
+            raise ValueError("sector analysis cutoff requires a timezone")
+        register_utc_clock(conn)
+        history = _state_history(conn, sector_id, as_of, cutoff, 8)
         previous = history[0] if history else None
-        current = conn.execute(
+        newest = conn.execute(
             "SELECT * FROM analysis_sector_states WHERE sector_id = ? AND as_of = ?",
             (sector_id, as_of),
         ).fetchone()
+        visible = _state_history(conn, sector_id, as_of, cutoff, 1, same_day=True)
+        current = visible[0] if visible else None
         for row in (previous, current):
             if row is not None and row["benchmark_id"] != benchmark_id:
                 raise ValueError(
@@ -792,7 +800,7 @@ def analyze_sector(
             raise ValueError("fundamentals score must be 0, 1 or 2")
         scores, evidence, missing_notes = compute_sector_scores(
             conn, sector_id=sector_id, benchmark_id=benchmark_id,
-            as_of=as_of, fundamentals=fundamentals,
+            as_of=as_of, fundamentals=fundamentals, known_at=known_at,
         )
         manual = dict(manual or {})
         previous_state = "bottom_watch" if previous is None else previous["state"]
@@ -851,23 +859,35 @@ def analyze_sector(
             legacy_hash = sha256_bytes(json.dumps(base_inputs, sort_keys=True, default=str).encode("utf-8"))
             if current["inputs_hash"] == legacy_hash:
                 inputs_hash = legacy_hash
-        run_id = stable_id("inference", sector_id, as_of, inputs_hash)
+        matching = current is not None and current["inputs_hash"] == inputs_hash
+        receipt_time = utc_instant(current["known_at"]) if matching else cutoff
+        original_id = stable_id("inference", sector_id, as_of, inputs_hash)
+        legacy_run = conn.execute("SELECT known_at FROM analysis_inference_runs WHERE run_id=?", (original_id,)).fetchone()
+        run_id = (original_id if legacy_run is not None and utc_instant(legacy_run[0]) == receipt_time
+                  else stable_id("inference", sector_id, as_of, inputs_hash, receipt_time))
         outcome = SectorAnalysisOutcome(
             sector_id=sector_id, state=machine.state, previous_state=previous_state,
             consecutive_closes=machine.consecutive_closes, scores=scores, run_id=run_id, missing=missing,
         )
-        if current is not None and current["inputs_hash"] == inputs_hash:
+        if matching:
             return outcome
-        conn.execute(
-            "INSERT INTO analysis_sector_states(sector_id, as_of, benchmark_id, previous_state, "
-            "state, consecutive_closes, scores_json, streaks_json, evidence_json, missing_json, "
-            "inputs_hash, model_version, known_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        if current is not None and utc_instant(current["known_at"]) == cutoff:
+            raise ValueError("sector state already recorded with different inputs at this cutoff")
+        # Late insertion of an earlier vintage must leave the latest materialization intact.
+        archive_only = newest is not None and utc_instant(newest["known_at"]) > cutoff
+        table = "analysis_sector_state_history" if archive_only else "analysis_sector_states"
+        update = "" if archive_only else (
             "ON CONFLICT(sector_id, as_of) DO UPDATE SET state = excluded.state, "
             "previous_state = excluded.previous_state, consecutive_closes = excluded.consecutive_closes, "
             "scores_json = excluded.scores_json, streaks_json = excluded.streaks_json, "
             "evidence_json = excluded.evidence_json, missing_json = excluded.missing_json, "
             "inputs_hash = excluded.inputs_hash, known_at = excluded.known_at, "
-            "model_version = excluded.model_version",
+            "model_version = excluded.model_version"
+        )
+        conn.execute(
+            f"INSERT INTO {table}(sector_id, as_of, benchmark_id, previous_state, state, "
+            "consecutive_closes, scores_json, streaks_json, evidence_json, missing_json, "
+            "inputs_hash, model_version, known_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " + update,
             (sector_id, as_of, benchmark_id, previous_state, machine.state,
              machine.consecutive_closes,
              json.dumps(scores.values(), sort_keys=True),
@@ -977,7 +997,7 @@ def register_call(
         raise ValueError("horizon is required")
     call_id = stable_id("call", subject_type, subject_id, claim, direction, horizon, created_at)
     with conn:
-        conn.execute(
+        inserted = conn.execute(
             "INSERT INTO analysis_calls(call_id, subject_type, subject_id, claim, direction, "
             "horizon, confidence, evidence_json, invalidation, created_at, created_by, "
             "review_at, status, outcome_json, decision_impact) "
@@ -987,6 +1007,11 @@ def register_call(
              json.dumps(evidence or {}, sort_keys=True), invalidation, created_at,
              created_by, review_at, decision_impact),
         )
+        if inserted.rowcount:
+            conn.execute(
+                "INSERT INTO analysis_call_history(call_id,effective_at,status,review_at) VALUES(?,?,'open',?)",
+                (call_id, created_at, review_at),
+            )
     return call_id
 
 
@@ -1012,4 +1037,8 @@ def review_call(
             "WHERE call_id = ?",
             (status, json.dumps({"outcome": outcome or {}, "notes": notes}, sort_keys=True),
              reviewed_at, call_id),
+        )
+        conn.execute(
+            "INSERT INTO analysis_call_history(call_id,effective_at,status,review_at) VALUES(?,?,?,?)",
+            (call_id, reviewed_at, status, reviewed_at),
         )

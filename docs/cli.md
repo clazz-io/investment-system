@@ -21,9 +21,19 @@
 - 应用服务层（`src/investment_ledger/app/`）：字节输入导入、服务器时钟冻结决策、独立证据录入、数据健康与仪表盘读模型。
 - 可选 `[web]` extra：本机只读控制台（`ledger web`），见下文「Web 控制台」。
 
-## 宏观基座与点时查询（schema v5）
+## 驾驶舱中的日期与复算
+
+按上海日期查询持仓时，系统从最近一份日终快照起算，只应用快照次日至查询日的已入账交易、现金事件和公司行动。持仓接口返回起始快照日和 `holdings_status`。卖清显示空仓；交易无法对平时显示资料不足。补入历史成交后可以修正当时的账面数量。缺同期核验快照、行情过期或关键输入缺少可见时间时，风险接口会关闭 `reliable_for_execution`。历史板块判断、复核状态和风险所用行情、分类只取截止前可见的版本。首页、组合页和板块页均支持 `?as_of=YYYY-MM-DD`。
+
+规则回放把盘中判定与收盘估值分别计算。已注明日期的期初持仓按日终状态解释，日期必须早于回放窗口。盘中采用当时可见的历史价格及已发生的成交，日终估值可随补录行情另建运行版本。新编号包含算法版本和实际采用的行情、分类、期初状态。旧归档若缺当时期初价格，收益率保留缺口。
+
+## 宏观基座与点时查询（schema v6）
 
 宏观数据按“数据期、发布时间、系统获知时间”分开保存。观测值只追加不覆盖；历史回放只允许使用 `known_at <= as_of` 的值，并按每个数据期选择当时已知的最新修订。`published_at > known_at`、未来 `known_at`、单位不一致或未知序列都会被拒绝。
+
+特征与复合指标按业务日和知悉时点分别留存。对同一时点重试可复用相同输入，输入变更须以新的知悉时间登记。已有 v5 数据库使用 `ledger init --db <文件>` 升级；系统先备份文件，再保留每条旧记录实际留存的知悉时间。旧版曾被覆盖的结果只能从当时的独立备份寻找。截止时尚无可见记录的历史查询始终报告缺失；复核晚到原因时，可用较晚截止时点读取该版本的 `known_at`。
+
+宏观状态会标记每个分项的数据期和有效截止日。日频采用下一工作日（周一到周五），周频下一周，月频和季频取下一期末，再加指标注册表的发布滞后天数。超过该日缺少新数据时，状态与市场机制显示未知、低置信；日频规则暂未细分各地法定节假日。旧版状态缺少计算有效期所需的元数据，读模型提示时效未经核实。
 
 首阶段注册表在 [`config/macro-indicators-v1.json`](../config/macro-indicators-v1.json)，覆盖中国增长/通胀/信用/流动性/政策、美国国债名义收益率与实际收益率/通胀预期/曲线、DXY、HY OAS、VIX/MOVE、原油、铜、黄金等。美债不能只看 10Y：名义利率、实际利率和通胀预期要分开；曲线描述期限结构，不能单独推出股票买卖结论。
 
@@ -254,7 +264,13 @@ $PYTHON -m investment_ledger freeze-universe \
 
 ### 3. 每个收盘后冻结次日决策
 
+冻结使用已核验的上交所交易日历。CSV 包含 `exchange,trade_date,is_open`，交易日填 1，休市日填 0。请覆盖决策日之后至目标交易日的每个自然日。缺日期或来源待核实时仍可准备研究上下文，输出 `calendar_unverified`，有效冻结须等到下一交易日可核实。
+
 ```bash
+$PYTHON -m investment_ledger import-calendar \
+  --db "$LEDGER_DB" --file /absolute/path/to/verified-sessions.csv \
+  --source official-exchange-calendar --verification-status verified
+
 $PYTHON -m investment_ledger prepare-decisions \
   --db "$LEDGER_DB" --universe-id UNIVERSE_ID \
   --as-of 2026-08-10 --next-session 2026-08-11 \
@@ -262,11 +278,10 @@ $PYTHON -m investment_ledger prepare-decisions \
   --out /absolute/path/to/decision-context.json
 
 $PYTHON -m investment_ledger freeze-decisions \
-  --db "$LEDGER_DB" --file /absolute/path/to/decision-packet.json \
-  --received-at 2026-08-10T20:00:00+08:00
+  --db "$LEDGER_DB" --file /absolute/path/to/decision-packet.json
 ```
 
-结构化决策包必须来自同日上下文和当时可用证据。缺失决策不会事后补写；由成交反推的`execution-derived-intent`只用于校准审计，不能冒充盘前计划。
+系统按本机接收时间与下一交易日北京时间 09:15 判迟。兼容参数 `--received-at` 只记录客户端声明的时间，历史补录无法取得当时有效的决策槽。股票池、持仓日和所选规则必须在证据截止时可用。结构化决策包必须来自同日上下文和当时可用证据。缺失决策不会事后补写；由成交反推的`execution-derived-intent`只用于校准审计，不能冒充盘前计划。
 
 ### 4. 比较并评分
 

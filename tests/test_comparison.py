@@ -116,6 +116,9 @@ class ComparisonTests(unittest.TestCase):
         return D("0") if row is None else D(row["quantity"])
 
     def _freeze_empty_plan(self, track: str = "filtered") -> str:
+        with self.conn:
+            self.conn.execute("INSERT OR IGNORE INTO exchange_calendar(exchange, trade_date, is_open, source, verification_status) "
+                              "VALUES ('SSE','2026-08-11',1,'fixture','verified')")
         packet = {
             "schema_version": 1,
             "as_of_date": "2026-08-10",

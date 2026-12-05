@@ -50,9 +50,11 @@
 
 <section class="card" aria-label="持仓">
   <h2>持仓</h2>
+  <p>查询日 {{ dashboard.as_of }} · 起始快照 {{ dashboard.account.snapshot_date if dashboard.account else '—' }}</p>
+  {% if dashboard.holdings_status == 'retrospective' %}<p>快照在查询截止后登记，仅供事后核对。</p>{% endif %}
+  {% if dashboard.holdings_status == 'rebuilt' %}<p>已按账本重建，本期交易覆盖待快照核对。</p>{% endif %}
   {% if dashboard.positions %}
   <table class="table">
-    <caption>截至快照 {{ dashboard.as_of }}</caption>
     <thead><tr>
       <th scope="col">代码</th><th scope="col">名称</th><th scope="col" class="num">数量</th>
       <th scope="col" class="num">成本</th><th scope="col" class="num">现价</th>
@@ -78,7 +80,7 @@
     </tbody>
   </table>
   {% else %}
-  <p class="muted">没有可用快照或无持仓。</p>
+  <p class="muted">{{ '按已导入记录无持仓。' if dashboard.holdings_status in ('verified','rebuilt','retrospective') else '持仓资料不足，当前数量未知。' }}</p>
   {% endif %}
 </section>
 {% endblock %}

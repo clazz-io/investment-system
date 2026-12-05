@@ -9,6 +9,7 @@ from pathlib import Path
 from investment_ledger.app.ports import Actor, FixedClock
 from investment_ledger.db import connect, initialize
 from investment_ledger.macro_data import ingest_observations
+from investment_ledger.macro_evaluation import replay_state
 from investment_ledger.macro_features import (
     compute_composite,
     compute_feature,
@@ -154,6 +155,70 @@ class MacroFeatureFixture(unittest.TestCase):
         self.assertEqual("ready", row["status"])
         self.assertTrue(row["inputs_hash"])
         self.assertEqual("[]", row["missing_json"])
+
+    def test_late_first_computation_cannot_change_earlier_absence_or_fingerprint(self) -> None:
+        self.seed_rates()
+        feature = "US_10Y_2S10S"
+        early, late = "2026-10-20", "2026-10-21"
+        before = replay_state(self.conn, feature, early)
+        self.assertEqual(("incomplete", "feature_missing"), (before.status, before.detail["reason"]))
+        compute_feature(self.conn, feature, early, late)
+        self.assertEqual(before.to_dict(), replay_state(self.conn, feature, early).to_dict())
+        self.assertEqual("ready", replay_state(self.conn, feature, late).status)
+
+    def test_later_rerun_preserves_historical_feature_and_idempotent_retry(self) -> None:
+        self.seed_rates()
+        feature = "US_10Y_2S10S"
+        early = "2026-10-20T10:00:00+00:00"
+        late = "2026-10-21T10:00:00+00:00"
+        day = "2026-10-20"
+        original = compute_feature(self.conn, feature, day, early)
+        before = replay_state(self.conn, feature, early)
+        self.assertEqual(("ready", original.inputs_hash), (before.status, before.inputs_hash))
+        later = compute_feature(self.conn, feature, day, late)
+        self.assertEqual(before.to_dict(), replay_state(self.conn, feature, early).to_dict())
+        compute_feature(self.conn, feature, day, early)
+        self.assertEqual(later.inputs_hash, replay_state(self.conn, feature, late).inputs_hash)
+        self.assertEqual(2, self.conn.execute(
+            "SELECT count(*) FROM analysis_features WHERE feature_id = ?", (feature,)
+        ).fetchone()[0])
+
+    def test_composite_vintages_survive_revision_and_out_of_order_retry(self) -> None:
+        self.seed_rates()
+        key = "GLOBAL_RATES_COMPOSITE"
+        day = "2026-10-20"
+        early = day + "T10:00:00+00:00"
+        late = "2026-10-21T10:00:00+00:00"
+        original = compute_composite(self.conn, key, day, early)
+        ingest_observations(self.conn, self.clock, self.actor, "US_10Y", [{
+            "period_end": day, "revision": 1, "value": "33",
+            "published_at": late, "known_at": late, "source_record_id": "revised",
+            "source_name": "synthetic", "unit": "percent", "verification_status": "verified",
+        }])
+        revised = compute_composite(self.conn, key, day, late)
+        compute_composite(self.conn, key, day, early)
+        rows = self.conn.execute(
+            "SELECT known_at, value, inputs_hash FROM analysis_composite_values "
+            "WHERE composite_id = ? ORDER BY known_at", (key,)
+        ).fetchall()
+        self.assertEqual([(early, original.value, original.inputs_hash),
+                          (late, revised.value, revised.inputs_hash)], [tuple(row) for row in rows])
+        self.assertNotEqual(original.value, revised.value)
+
+    def test_conflicting_inputs_at_same_vintage_cannot_replace_recorded_feature(self) -> None:
+        from investment_ledger.app.errors import AppError
+
+        self.seed_rates()
+        cutoff = "2026-10-20T12:00:00Z"
+        key = "US_10Y_2S10S"
+        saved = compute_feature(self.conn, key, "2026-10-20", cutoff)
+        retry = compute_feature(self.conn, key, "2026-10-20", "2026-10-20T20:00:00+08:00")
+        self.assertEqual(saved, retry)
+        self.conn.execute("UPDATE analysis_observations SET value='33' WHERE series_id='US_10Y'")
+        self.conn.commit()
+        with self.assertRaisesRegex(AppError, "different inputs"):
+            compute_feature(self.conn, key, "2026-10-20", cutoff)
+        self.assertEqual(saved.inputs_hash, replay_state(self.conn, key, cutoff).inputs_hash)
 
     def test_composite_missing_policy_is_visible(self) -> None:
         self.seed_rates()

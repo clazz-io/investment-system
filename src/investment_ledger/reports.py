@@ -5,7 +5,6 @@ import json
 import os
 import sqlite3
 import tempfile
-from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -45,8 +44,6 @@ def _atomic_csv(path: Path, fieldnames: list[str], rows: list[dict[str, object]]
 
 
 def _initial_nav(
-    conn: sqlite3.Connection,
-    date_from: str,
     initial: dict[str, object],
 ) -> tuple[Decimal, bool, list[str]]:
     cash = Decimal(str(initial["cash"]))
@@ -55,15 +52,13 @@ def _initial_nav(
     missing: list[str] = []
     for symbol, raw_position in dict(initial.get("positions", {})).items():
         position = dict(raw_position)
-        row = conn.execute(
-            "SELECT close FROM market_prices WHERE symbol = ? AND trade_date <= ? "
-            "ORDER BY trade_date DESC, CASE WHEN adjustment = 'qfq' THEN 0 ELSE 1 END LIMIT 1",
-            (symbol, date_from),
-        ).fetchone()
-        if row is None:
+        # Old runs with opening positions never froze their opening marks.
+        # A present-day lookup cannot authenticate a historical starting NAV.
+        price = initial.get("opening_prices", {}).get(symbol)
+        if price is None:
             missing.append(symbol)
         else:
-            market_value += Decimal(str(position["quantity"])) * Decimal(row["close"])
+            market_value += Decimal(str(position["quantity"])) * Decimal(price)
     return cash + market_value - debt, not missing, sorted(missing)
 
 
@@ -143,9 +138,7 @@ def write_run_reports(
     if run is None:
         raise ValueError(f"unknown run_id: {run_id}")
     initial = json.loads(run["initial_state_json"])
-    initial_nav, initial_valuation_complete, initial_missing = _initial_nav(
-        conn, run["date_from"], initial
-    )
+    initial_nav, initial_valuation_complete, initial_missing = _initial_nav(initial)
     initial_state_verified = initial.get("state_verified") is True
     initial_complete = initial_state_verified and initial_valuation_complete
     replay_complete = run["status"] == "success"
@@ -224,7 +217,7 @@ def write_run_reports(
         "unique_symbols": trade_stats["symbols"],
         "unique_trade_days": trade_stats["trade_days"],
         "scenarios": {row["scenario"]: row for row in scenario_rows},
-        "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+        "generated_at": run["completed_at"] or run["started_at"],
     }
     _atomic_text(
         out / "run-summary.json",

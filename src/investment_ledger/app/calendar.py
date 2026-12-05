@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 import io
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from .dto import dumps
@@ -65,12 +65,12 @@ def import_calendar_csv(
     return len(parsed)
 
 
-def calendar_status(conn: sqlite3.Connection, exchange: str = DEFAULT_EXCHANGE) -> dict[str, object]:
+def calendar_status(conn: sqlite3.Connection, exchange: str = DEFAULT_EXCHANGE, *, as_of: date | None = None) -> dict[str, object]:
     row = conn.execute(
         "SELECT COUNT(*) AS rows, SUM(is_open) AS open_days, MAX(trade_date) AS last_date, "
         "SUM(CASE WHEN verification_status = 'unverified' THEN 1 ELSE 0 END) AS unverified "
-        "FROM exchange_calendar WHERE exchange = ?",
-        (exchange,),
+        "FROM exchange_calendar WHERE exchange = ?" + (" AND trade_date <= ?" if as_of else ""),
+        (exchange, as_of.isoformat()) if as_of else (exchange,),
     ).fetchone()
     if row is None or row["rows"] == 0:
         return {"populated": False, "exchange": exchange}
@@ -125,6 +125,74 @@ def latest_trading_day(
     while candidate.weekday() >= 5:
         candidate -= timedelta(days=1)
     return candidate
+
+
+def utc_instant(value: str | None) -> str | None:
+    """A comparable instant preserving microseconds; undated legacy records are unknown."""
+    if not value:
+        return None
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if stamp.tzinfo is not None:
+            return stamp.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    except (OverflowError, ValueError):
+        pass
+    return None
+
+
+def register_utc_clock(conn: sqlite3.Connection) -> None:
+    # Re-registering a SQLite function with a live cursor on this connection fails.
+    if conn.execute("SELECT 1 FROM pragma_function_list WHERE name='utc_instant' AND narg=1").fetchone() is None:
+        conn.create_function("utc_instant", 1, utc_instant, deterministic=True)
+
+
+def latest_completed_daily_bar_date(conn: sqlite3.Connection, instant: datetime) -> date:
+    """Date-only bars and closing snapshots become usable at the local market close."""
+    local = instant.astimezone(_SHANGHAI)
+    day = local.date()
+    row = conn.execute(
+        "SELECT is_open, session_close_at FROM exchange_calendar "
+        "WHERE exchange=? AND trade_date=? AND verification_status='verified'",
+        (DEFAULT_EXCHANGE, day.isoformat()),
+    ).fetchone()
+    close = decision_cutoff(day)
+    if row is not None and row["session_close_at"]:
+        stamp = row["session_close_at"]
+        try:
+            close = datetime.combine(day, time.fromisoformat(stamp))
+        except ValueError:
+            close = datetime.fromisoformat(stamp)
+        if close.tzinfo is None:
+            close = close.replace(tzinfo=_SHANGHAI)
+        if close.astimezone(_SHANGHAI).date() != day:
+            raise ValueError("calendar session_close_at is outside the session date")
+    if (row is not None and not row["is_open"]) or local < close:
+        return day - timedelta(days=1)
+    return day
+
+
+def execution_cutoff(session: date) -> datetime:
+    """Existing next-session decision deadline, in exchange local time."""
+    return datetime.combine(session, time(9, 15), tzinfo=_SHANGHAI)
+
+
+def verified_session_days(conn: sqlite3.Connection, after: date, session: date) -> list[sqlite3.Row]:
+    """Return the source rows establishing the next trading day, or [] for an evidence gap."""
+    if session <= after:
+        raise ValueError("next_session_date must follow as_of_date")
+    rows = conn.execute(
+        "SELECT trade_date, is_open, verification_status, source FROM exchange_calendar "
+        "WHERE exchange = ? AND trade_date > ? AND trade_date <= ? ORDER BY trade_date",
+        (DEFAULT_EXCHANGE, after.isoformat(), session.isoformat()),
+    ).fetchall()
+    for row in rows:
+        if row["verification_status"] == "verified":
+            expected_open = row["trade_date"] == session.isoformat()
+            if bool(row["is_open"]) != expected_open:
+                raise ValueError("next_session_date conflicts with the verified exchange calendar")
+    if len(rows) != (session - after).days or any(row["verification_status"] != "verified" for row in rows):
+        return []
+    return rows
 
 
 def decision_cutoff(day: date) -> datetime:

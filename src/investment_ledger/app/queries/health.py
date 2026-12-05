@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timezone
 from typing import Mapping, Sequence
 
-from ..calendar import DEFAULT_EXCHANGE, calendar_status, latest_trading_day
+from ..calendar import register_utc_clock, DEFAULT_EXCHANGE, calendar_status, latest_trading_day
+from ...cockpit_history import end_of_day, next_midnight
+from ...replay import market_inputs_at
 from ...macro_models import load_indicator_registry
+from ...macro_evaluation import feature_health_rows
 
 
 @dataclass(frozen=True)
@@ -69,9 +72,18 @@ def _issue(code: str, severity: str, subject_type: str, subject_id: str, detail:
 
 
 def _reference_trading_day(conn: sqlite3.Connection, as_of: date) -> date:
+    register_utc_clock(conn)
     from_calendar = latest_trading_day(conn, as_of, DEFAULT_EXCHANGE)
-    row = conn.execute("SELECT MAX(trade_date) AS day FROM market_prices").fetchone()
+    row = conn.execute("SELECT MAX(trade_date) AS day FROM market_prices WHERE trade_date <= ? "
+                       "AND utc_instant(ingested_at) < utc_instant(?)",
+                       (as_of.isoformat(), next_midnight(as_of))).fetchone()
     from_prices = None if row is None or row["day"] is None else date.fromisoformat(row["day"])
+    # A truncated calendar is not evidence that the market stopped trading.
+    if not conn.execute("SELECT 1 FROM exchange_calendar WHERE exchange=? AND trade_date=?",
+                        (DEFAULT_EXCHANGE, as_of.isoformat())).fetchone():
+        from datetime import timedelta
+        candidate = as_of - timedelta(days=max(0, as_of.weekday() - 4))
+        from_calendar = max(candidate, from_calendar or candidate)
     candidates = [day for day in (from_calendar, from_prices) if day is not None]
     if not candidates:
         return as_of
@@ -84,11 +96,12 @@ class DataHealthService:
     def evaluate(
         self, conn: sqlite3.Connection, *, as_of: date, account_id: str | None = None
     ) -> DataHealth:
+        register_utc_clock(conn)
         issues: list[HealthIssue] = []
         accounts = [
             row["account_id"]
             for row in conn.execute(
-                "SELECT account_id FROM accounts ORDER BY created_at, account_id"
+                "SELECT account_id FROM accounts WHERE utc_instant(created_at) < utc_instant(?) ORDER BY created_at, account_id", (next_midnight(as_of),)
             )
         ]
         if account_id is not None:
@@ -100,7 +113,7 @@ class DataHealthService:
                 ))
             else:
                 accounts = [account_id]
-        has_macro_data = self._has_macro_data(conn)
+        has_macro_data = self._has_macro_data(conn, as_of)
         if not accounts and account_id is None and not has_macro_data:
             return DataHealth(status="unknown", checked_at=as_of.isoformat(), issues=())
 
@@ -112,8 +125,8 @@ class DataHealthService:
         if has_account_scope:
             issues.extend(self._universe_issues(conn, as_of))
             issues.extend(self._decision_issues(conn, as_of))
-        issues.extend(self._import_issues(conn))
-        status = calendar_status(conn)
+        issues.extend(self._import_issues(conn, as_of))
+        status = calendar_status(conn, as_of=as_of)
         if status.get("populated") and status.get("calendar_unverified"):
             issues.append(_issue(
                 "calendar_unverified", "warning", "calendar", DEFAULT_EXCHANGE,
@@ -139,25 +152,26 @@ class DataHealthService:
         )
 
     @staticmethod
-    def _has_macro_data(conn: sqlite3.Connection) -> bool:
-        tables = (
-            "analysis_series", "analysis_observations", "analysis_releases",
-            "analysis_features", "analysis_composite_values",
-            "analysis_rule_evaluations",
-        )
-        return any(
-            conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"] > 0
-            for table in tables
-        )
+    def _has_macro_data(conn: sqlite3.Connection, as_of: date) -> bool:
+        # Registry rows have no creation timestamp. Require a dated observation or run.
+        return bool(conn.execute("""
+            SELECT EXISTS(SELECT 1 FROM analysis_observations WHERE known_at <= :cutoff AND period_end <= :day)
+            OR EXISTS(SELECT 1 FROM analysis_releases WHERE known_at <= :cutoff)
+            OR EXISTS(SELECT 1 FROM analysis_features WHERE known_at <= :cutoff AND as_of <= :day)
+            OR EXISTS(SELECT 1 FROM analysis_composite_values WHERE known_at <= :cutoff AND as_of <= :day)
+            OR EXISTS(SELECT 1 FROM analysis_rule_evaluations WHERE created_at <= :cutoff AND test_end <= :day)
+        """, {"day": as_of.isoformat(), "cutoff": end_of_day(as_of).astimezone(timezone.utc).isoformat()}).fetchone()[0])
 
     def _macro_issues(self, conn: sqlite3.Connection, as_of: date) -> Sequence[HealthIssue]:
         from datetime import timedelta
 
         issues: list[HealthIssue] = []
+        params = {"day": as_of.isoformat(), "cutoff": end_of_day(as_of).astimezone(timezone.utc).isoformat()}
         registry_ids = set(load_indicator_registry().definitions)
         stored_rows = conn.execute(
             "SELECT series_id, source, verification_status FROM analysis_series "
-            "ORDER BY series_id"
+            "WHERE series_id IN (SELECT series_id FROM analysis_observations WHERE known_at <= :cutoff AND period_end <= :day "
+            "UNION SELECT series_id FROM analysis_releases WHERE known_at <= :cutoff) ORDER BY series_id", params
         ).fetchall()
         stored_ids = {str(row["series_id"]) for row in stored_rows}
         for series_id in sorted(registry_ids - stored_ids):
@@ -174,7 +188,8 @@ class DataHealthService:
                 ))
         for row in conn.execute(
             "SELECT observation_id, series_id, source_name FROM analysis_observations "
-            "WHERE lower(trim(source_name)) IN ('', 'unknown', 'unknown-source', '未核查', '未知')"
+            "WHERE lower(trim(source_name)) IN ('', 'unknown', 'unknown-source', '未核查', '未知') "
+            "AND known_at <= :cutoff AND period_end <= :day", params
         ):
             issues.append(_issue(
                 "macro_source_unknown", "blocking", "macro_observation", row["observation_id"],
@@ -183,7 +198,7 @@ class DataHealthService:
         stale_cutoff = as_of - timedelta(days=7)
         for row in conn.execute(
             "SELECT release_id, series_id, scheduled_at FROM analysis_releases "
-            "WHERE status = 'scheduled' AND scheduled_at IS NOT NULL"
+            "WHERE status = 'scheduled' AND scheduled_at IS NOT NULL AND known_at <= :cutoff", params
         ):
             try:
                 scheduled = date.fromisoformat(str(row["scheduled_at"])[:10])
@@ -195,21 +210,15 @@ class DataHealthService:
                     f"{row['series_id']} 的发布日程截至 {row['scheduled_at']} 仍未更新",
                     "核对发布状态或标记取消",
                 ))
-        for row in conn.execute(
-            "SELECT feature_id, as_of, status, sample_size FROM analysis_features "
-            "WHERE status IN ('incomplete', 'unknown') OR sample_size = 0"
-        ):
+        insufficient, blocked = feature_health_rows(conn, params["day"], params["cutoff"])
+        for row in insufficient:
             issues.append(_issue(
                 "macro_samples_insufficient", "blocking", "macro_feature",
                 f"{row['feature_id']}@{row['as_of']}",
                 f"特征状态为 {row['status']}，样本数 {row['sample_size']}",
                 "补齐时点数据后重新计算特征",
             ))
-        for row in conn.execute(
-            "SELECT feature_id, as_of FROM analysis_features WHERE status = 'blocked' "
-            "UNION ALL SELECT composite_id, as_of FROM analysis_composite_values WHERE status = 'blocked' "
-            "UNION ALL SELECT rule_id, test_end FROM analysis_rule_evaluations WHERE status = 'blocked'"
-        ):
+        for row in blocked:
             issues.append(_issue(
                 "macro_replay_blocked", "blocking", "macro_replay",
                 f"{row[0]}@{row[1]}", "回放依赖在目标时点不可用或被数据质量阻断",
@@ -245,39 +254,31 @@ class DataHealthService:
                 f"快照截至 {snapshot['as_of_date']}，最近完整交易日 {reference_day.isoformat()}",
                 "导入最近交易日持仓",
             ))
-        held = [
-            row["symbol"]
-            for row in conn.execute(
-                "SELECT symbol FROM account_snapshot_positions "
-                "WHERE account_id = ? AND as_of_date = ? ORDER BY symbol",
-                (account_id, snapshot["as_of_date"]),
-            )
-        ]
+        from .portfolios import holdings_at
+        holdings = holdings_at(conn, account_id, as_of)
+        if holdings.status == "incomplete":
+            issues.append(_issue("state_replay_incomplete", "blocking", "account", snapshot["as_of_date"],
+                                 "快照后的账户状态无法完整重建", "核对交易、资金流水和最新持仓"))
+        held = holdings.positions
+        prices, classes = market_inputs_at(conn, as_of.isoformat(), tuple(held), end_of_day(as_of))
         for symbol in held:
-            price = conn.execute(
-                "SELECT MAX(trade_date) AS day FROM market_prices WHERE symbol = ?",
-                (symbol,),
-            ).fetchone()
-            if price is None or price["day"] is None:
+            price = prices.get(symbol)
+            if price is None:
                 issues.append(_issue(
                     "price_missing", "blocking", "symbol", symbol,
-                    f"{symbol} 没有任何行情", "导入该标的行情",
+                    f"{symbol} 没有当时可见的行情", "导入该标的行情",
                 ))
-            elif date.fromisoformat(price["day"]) < reference_day:
+            elif date.fromisoformat(price["trade_date"]) < reference_day:
                 issues.append(_issue(
                     "price_stale", "warning", "symbol", symbol,
-                    f"{symbol} 行情截至 {price['day']}", f"导入 {reference_day.isoformat()} 行情",
+                    f"{symbol} 行情截至 {price['trade_date']}", f"导入 {reference_day.isoformat()} 行情",
                 ))
-            classification = conn.execute(
-                "SELECT classification_id, verification_status, valid_to FROM instrument_classifications "
-                "WHERE symbol = ? AND valid_from <= ? AND (valid_to IS NULL OR valid_to >= ?) "
-                "ORDER BY valid_from DESC LIMIT 1",
-                (symbol, as_of.isoformat(), as_of.isoformat()),
-            ).fetchone()
+            classification = classes.get(symbol)
             if classification is None:
                 expired = conn.execute(
-                    "SELECT MAX(valid_to) AS last FROM instrument_classifications WHERE symbol = ?",
-                    (symbol,),
+                    "SELECT MAX(valid_to) AS last FROM instrument_classifications WHERE symbol = ? AND valid_to < ? "
+                    "AND utc_instant(known_at) < utc_instant(?)",
+                    (symbol, as_of.isoformat(), next_midnight(as_of)),
                 ).fetchone()
                 if expired is not None and expired["last"] is not None:
                     issues.append(_issue(
@@ -302,8 +303,8 @@ class DataHealthService:
         issues: list[HealthIssue] = []
         monday = as_of - timedelta(days=as_of.weekday())
         row = conn.execute(
-            "SELECT snapshot_id, created_at FROM universe_snapshots WHERE week_start = ?",
-            (monday.isoformat(),),
+            "SELECT snapshot_id, created_at FROM universe_snapshots WHERE week_start = ? AND utc_instant(created_at) < utc_instant(?)",
+            (monday.isoformat(), next_midnight(as_of)),
         ).fetchone()
         if row is None:
             issues.append(_issue(
@@ -327,8 +328,8 @@ class DataHealthService:
         issues: list[HealthIssue] = []
         reference_day = _reference_trading_day(conn, as_of)
         row = conn.execute(
-            "SELECT COUNT(*) AS n FROM decision_batches WHERE as_of_date = ?",
-            (reference_day.isoformat(),),
+            "SELECT COUNT(*) AS n FROM decision_batches WHERE as_of_date = ? AND utc_instant(created_at) < utc_instant(?)",
+            (reference_day.isoformat(), next_midnight(as_of)),
         ).fetchone()
         if row["n"] == 0:
             issues.append(_issue(
@@ -337,8 +338,8 @@ class DataHealthService:
             ))
         late = conn.execute(
             "SELECT batch_id, as_of_date FROM decision_batches WHERE status = 'late' "
-            "AND as_of_date >= date(?, '-14 days') ORDER BY as_of_date DESC",
-            (as_of.isoformat(),),
+            "AND as_of_date BETWEEN date(?, '-14 days') AND ? AND utc_instant(created_at) < utc_instant(?) ORDER BY as_of_date DESC",
+            (as_of.isoformat(), as_of.isoformat(), next_midnight(as_of)),
         ).fetchall()
         for batch in late:
             issues.append(_issue(
@@ -347,11 +348,12 @@ class DataHealthService:
             ))
         return issues
 
-    def _import_issues(self, conn: sqlite3.Connection) -> Sequence[HealthIssue]:
+    def _import_issues(self, conn: sqlite3.Connection, as_of: date) -> Sequence[HealthIssue]:
         issues: list[HealthIssue] = []
         for row in conn.execute(
             "SELECT batch_id, source_kind, imported_at FROM import_batches "
-            "WHERE status = 'failed' ORDER BY imported_at DESC LIMIT 20"
+            "WHERE status = 'failed' AND utc_instant(imported_at) < utc_instant(?) ORDER BY imported_at DESC LIMIT 20",
+            (next_midnight(as_of),),
         ):
             issues.append(_issue(
                 "import_failed", "warning", "import_batch", row["batch_id"],

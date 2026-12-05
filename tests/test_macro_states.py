@@ -8,6 +8,7 @@ from pathlib import Path
 from investment_ledger.app.ports import Actor, FixedClock
 from investment_ledger.db import connect, initialize
 from investment_ledger.macro_data import ingest_observations
+from investment_ledger.app.queries.macro import state
 from investment_ledger.macro_states import (
     evaluate_china_state,
     evaluate_global_rates_state,
@@ -59,6 +60,57 @@ class MacroStateFixture(unittest.TestCase):
         self.add_series("US_10Y_REAL_YIELD", "percent", real_previous, real_current)
         self.add_series("US_DXY", "index", "100", "102")
         self.add_series("US_HY_OAS", "bp", "300", "350")
+
+    def test_obsolete_verified_monthly_inputs_do_not_give_current_regime(self) -> None:
+        self.seed_china("51", "1.0", "9.0", "1.0")
+        result = evaluate_china_state(self.conn, "2042-12-04", "2042-12-04")
+        self.assertEqual(("unknown", "incomplete", "low"), (result.state, result.status, result.confidence))
+        self.assertEqual("stale", result.components["growth"]["status"])
+        self.assertEqual("unknown", evaluate_market_mechanism(
+            self.conn, "A_SHARE", "2042-12-04", "2042-12-04"
+        ).mechanism)
+        self.assertEqual("low", state(self.conn, "2042-12-04")["states"][0]["confidence"])
+
+    def test_expired_stored_state_cannot_surface_as_current_high_confidence(self) -> None:
+        self.seed_china("51", "1.0", "9.0", "1.0")
+        evaluate_china_state(self.conn, "2026-10-21", "2026-10-21T12:00:00Z")
+        fresh = state(self.conn, "2026-10-21")["states"][0]
+        self.assertEqual("high", fresh["confidence"])
+        later = state(self.conn, "2027-12-04")["states"][0]
+        self.assertEqual(("low", "unknown"), (later["confidence"], later["output"]["state"]))
+        self.assertEqual(fresh, state(self.conn, "2026-10-21")["states"][0])
+
+    def test_one_new_release_cannot_restore_confidence_with_obsolete_comparison_period(self) -> None:
+        self.seed_china("51", "1.0", "9.0", "1.0")
+        self.conn.execute("UPDATE analysis_observations SET period_end='2010-01-31', "
+                          "published_at='2010-02-01T00:00:00+00:00', known_at='2010-02-01T00:00:00+00:00' "
+                          "WHERE period_end='2026-10-20'")
+        self.conn.commit()
+        regime = evaluate_china_state(self.conn, "2026-10-21", "2026-10-22")
+        self.assertEqual(("unknown", "low"), (regime.state, regime.confidence))
+        self.assertEqual("comparison_period_overdue", regime.components["growth"]["reason"])
+
+    def test_daily_curve_and_trend_expiry_use_as_of_date(self) -> None:
+        self.seed_global()
+        current = evaluate_global_rates_state(self.conn, "2026-10-21", "2026-11-30")
+        self.assertEqual("high", current.confidence)
+        late = evaluate_global_rates_state(self.conn, "2026-11-30", "2026-11-30")
+        self.assertEqual(("unknown", "low"), (late.axes["curve"], late.confidence))
+        self.assertEqual("stale", late.components["curve"]["status"])
+
+    def test_recorded_state_at_same_cutoff_cannot_be_replaced_by_backdated_input(self) -> None:
+        from investment_ledger.app.errors import AppError
+
+        self.seed_china("51", "1.0", "9.0", "1.0")
+        day, cutoff = "2026-10-21", "2026-10-21T12:00:00Z"
+        original = evaluate_china_state(self.conn, day, cutoff)
+        self.assertEqual(original, evaluate_china_state(self.conn, day, cutoff))
+        self.conn.execute("UPDATE analysis_observations SET value='47' "
+                          "WHERE series_id='CN_PMI_MANUFACTURING' AND period_end=?", (day,))
+        self.conn.commit()
+        with self.assertRaisesRegex(AppError, "different inputs"):
+            evaluate_china_state(self.conn, day, cutoff)
+        self.assertEqual(original.inputs_hash, state(self.conn, day)["states"][0]["output"]["inputs_hash"])
 
     def test_china_state_machine_separates_regimes(self) -> None:
         self.seed_china("51", "1.0", "9.0", "1.0")

@@ -192,14 +192,28 @@ class RuleQualityReport:
         }
 
 
-def _latest_feature_row(conn: sqlite3.Connection, model_id: str, cutoff: datetime):
-    rows = conn.execute(
-        "SELECT feature_id, as_of, known_at, value, sample_size, status, inputs_hash, "
-        "transform_version, missing_json FROM analysis_features "
-        "WHERE feature_id = ? ORDER BY as_of DESC",
-        (model_id,),
-    ).fetchall()
-    return rows, cutoff
+def feature_health_rows(conn, day: str | None = None, cutoff: str | None = None):
+    """One visible vintage per feature/business day; older warnings remain replayable."""
+    params = {"day": day, "cutoff": cutoff}
+    visible = "WHERE (:day IS NULL OR as_of <= :day) AND (:cutoff IS NULL OR known_at <= :cutoff)"
+    features = f"""WITH features AS (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY feature_id, as_of ORDER BY known_at DESC) AS rn
+        FROM analysis_features {visible}
+    ) """
+    insufficient = conn.execute(features + """
+        SELECT feature_id, as_of, status, sample_size FROM features
+        WHERE rn = 1 AND (status IN ('incomplete', 'unknown') OR sample_size = 0)
+        ORDER BY feature_id, as_of""", params).fetchall()
+    blocked = conn.execute(features + f""", composites AS (
+        SELECT *, ROW_NUMBER() OVER (PARTITION BY composite_id, as_of ORDER BY known_at DESC) AS rn
+        FROM analysis_composite_values {visible}
+    )
+        SELECT feature_id, as_of, status FROM features WHERE rn = 1 AND status = 'blocked'
+        UNION ALL SELECT composite_id, as_of, status FROM composites WHERE rn = 1 AND status = 'blocked'
+        UNION ALL SELECT rule_id, test_end, status FROM analysis_rule_evaluations WHERE status = 'blocked'
+            AND (:cutoff IS NULL OR created_at <= :cutoff) AND (:day IS NULL OR test_end <= :day)
+        ORDER BY 1,2""", params).fetchall()
+    return insufficient, blocked
 
 
 def replay_state(
@@ -210,24 +224,19 @@ def replay_state(
     if not token:
         raise macro_validation_failed("model_id must be nonempty")
     target_day, cutoff = _as_of(as_of)
-    rows, _ = _latest_feature_row(conn, token, cutoff)
-    candidates = [row for row in rows if str(row["as_of"]) <= target_day]
-    visible = None
-    blocked = False
-    for row in candidates:
-        known = _timestamp(row["known_at"], cutoff)
-        if known <= cutoff:
-            visible = row
-            break
-        blocked = True
+    # Both v5 and v6 writers normalize known_at to UTC before storing it.
+    visible = conn.execute(
+        "SELECT as_of, known_at, sample_size, status, inputs_hash, transform_version, missing_json "
+        "FROM analysis_features WHERE feature_id = ? AND as_of <= ? AND known_at <= ? "
+        "ORDER BY as_of DESC, known_at DESC LIMIT 1",
+        (token, target_day, cutoff.isoformat()),
+    ).fetchone()
     if visible is None:
-        status = "blocked" if candidates or blocked else "incomplete"
-        reason = "feature_known_after_as_of" if blocked else "feature_missing"
-        detail = {"reason": reason, "candidate_count": len(candidates)}
+        detail = {"reason": "feature_missing", "candidate_count": 0}
         inputs_hash = sha256_bytes(_canonical({"model_id": token, "as_of": target_day, "detail": detail}).encode("utf-8"))
         return ReplayStateReport(
-            token, target_day, status, EVALUATION_MODEL_VERSION, (),
-            (token,) if blocked else (), (token,), 0, 1, inputs_hash, detail,
+            token, target_day, "incomplete", EVALUATION_MODEL_VERSION, (), (), (token,),
+            0, 1, inputs_hash, detail,
         )
 
     row_status = str(visible["status"])

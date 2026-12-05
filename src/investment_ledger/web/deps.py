@@ -32,6 +32,7 @@ class DatabasePool:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA query_only = ON")
         conn.execute("PRAGMA busy_timeout = 5000")
+        conn.execute("BEGIN")  # Keep all fields in this request on one committed snapshot.
         return conn
 
 

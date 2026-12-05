@@ -401,7 +401,7 @@ class BacktestTests(unittest.TestCase):
             self.assertIn("DATA_NO_MACRO_HISTORY", {issue.code for issue in audit.issues})
 
     def test_input_file_audit_uses_a_sandbox_and_preserves_unverified_opening(self) -> None:
-        from investment_ledger.db import connect, initialize
+        from investment_ledger.db import SCHEMA_VERSION, connect, initialize
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -418,8 +418,8 @@ class BacktestTests(unittest.TestCase):
 
             report = audit_input_files(db, holdings, "2026-08-23", ())
             self.assertEqual(1, report["holdings"]["positions"])
-            self.assertEqual("5", report["source_schema_version"])
-            self.assertEqual("5", report["sandbox_schema_version"])
+            self.assertEqual(SCHEMA_VERSION, report["source_schema_version"])
+            self.assertEqual(SCHEMA_VERSION, report["sandbox_schema_version"])
             self.assertEqual("unverified", report["holdings"]["verification_status"])
             self.assertIn("missing_account_summary", report["holdings"]["reason_codes"])
             self.assertIn("DATA_NO_VERIFIED_OPENING_STATE", {item["code"] for item in report["issues"]})

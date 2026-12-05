@@ -145,7 +145,7 @@ class V3MigrationTests(unittest.TestCase):
                     "SELECT version FROM schema_migrations"
                 )
             }
-            self.assertEqual({3, 4, 5}, versions)
+            self.assertEqual({3, 4, 5, 6}, versions)
         finally:
             conn.close()
         self.assertFalse((self.root / "backups").exists())
@@ -176,7 +176,7 @@ class V3MigrationTests(unittest.TestCase):
                 DROP TABLE IF EXISTS analysis_observations;
                 DROP TABLE IF EXISTS analysis_series;
                 DELETE FROM schema_migrations WHERE version = 4;
-                DELETE FROM schema_migrations WHERE version = 5;
+                DELETE FROM schema_migrations WHERE version >= 5;
                 UPDATE schema_meta SET value = '3' WHERE key = 'schema_version';
                 """
             )
@@ -184,7 +184,7 @@ class V3MigrationTests(unittest.TestCase):
             initialize(conn)
             self.assertEqual([], validate_schema(conn))
             self.assertEqual(
-                "5",
+                SCHEMA_VERSION,
                 conn.execute(
                     "SELECT value FROM schema_meta WHERE key = 'schema_version'"
                 ).fetchone()[0],

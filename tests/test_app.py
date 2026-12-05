@@ -80,14 +80,14 @@ class AppFixture(unittest.TestCase):
                 "VALUES('a1', '2026-01-02', '000001', 'b1', 'A', '50', '500', 'verified')"
             )
             self.conn.execute(
-                "INSERT INTO market_prices(symbol, trade_date, open, high, low, close, source) "
-                "VALUES('000001', '2026-01-02', '10', '10', '10', '10', 'fixture')"
+                "INSERT INTO market_prices(symbol, trade_date, open, high, low, close, source, ingested_at) "
+                "VALUES('000001', '2026-01-02', '10', '10', '10', '10', 'fixture', '2026-01-02T08:00:00Z')"
             )
             self.conn.execute(
                 "INSERT INTO instrument_classifications(classification_id, symbol, valid_from, "
                 "stock_type, framework_bucket, industry, industry_chain, profit_driver, "
-                "verification_status, source) VALUES('c1', '000001', '2025-01-01', 'value', "
-                "'true_growth', 'bank', 'finance', 'spread', 'verified', 'fixture')"
+                "verification_status, source, known_at) VALUES('c1', '000001', '2025-01-01', 'value', "
+                "'true_growth', 'bank', 'finance', 'spread', 'verified', 'fixture', '2026-01-01T00:00:00Z')"
             )
             self.conn.execute(
                 "INSERT INTO rule_versions(rule_id, rules_json, rules_sha256, created_at) "
@@ -256,6 +256,11 @@ class ImportCommandTests(AppFixture):
         cmd = imports_commands.ImportClassificationsCommand(CLASSIFICATIONS_CSV.encode())
         self.assert_atomic_import(imports_commands.import_classifications, cmd, "import.classifications",
                                   ("instrument_classifications", "instruments"))
+        first_known = self.conn.execute("SELECT known_at FROM instrument_classifications").fetchone()[0]
+        self.assertEqual(self.clock.now().isoformat(), first_known)
+        later = FixedClock(datetime(2026, 10, 20, tzinfo=timezone.utc))
+        self.assertEqual(0, imports_commands.import_classifications(self.conn, later, self.actor, cmd))
+        self.assertEqual(first_known, self.conn.execute("SELECT known_at FROM instrument_classifications").fetchone()[0])
 
     def test_holdings_audit_failure_rolls_back_and_allows_retry(self):
         data = (
@@ -444,6 +449,9 @@ class MacroCommandTests(AppFixture):
 class DecisionCommandTests(AppFixture):
     def _seed_decision_context(self) -> None:
         with self.conn:
+            self.conn.executemany("INSERT INTO exchange_calendar(exchange, trade_date, is_open, source, verification_status) "
+                                  "VALUES ('SSE', ?, ?, 'fixture', 'verified')",
+                                  [('2026-10-17', 0), ('2026-10-18', 0), ('2026-10-19', 1)])
             self.conn.execute(
                 "INSERT INTO accounts(account_id, broker, created_at) "
                 "VALUES('a1', 'fixture', '2026-01-01T00:00:00+00:00')"

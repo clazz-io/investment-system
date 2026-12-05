@@ -275,6 +275,7 @@ def _find_feature(feature_id: str) -> dict[str, object]:
 def compute_feature(conn, feature_id: str, as_of: str, known_at: str) -> FeatureResult:
     rule = _find_feature(feature_id)
     transform_id = str(rule["transform_id"])
+    as_of, known_at = _as_of_date(as_of), _known_at(known_at)
     transform = compute_transform(conn, transform_id, as_of, known_at)
     direction_rule = str(rule.get("direction", "higher_is_up"))
     direction = transform.direction
@@ -282,25 +283,25 @@ def compute_feature(conn, feature_id: str, as_of: str, known_at: str) -> Feature
         direction = {"up": "down", "down": "up", "flat": "flat", "unknown": "unknown"}[direction]
     inputs_hash = _hash({"transform": transform.__dict__, "rule": rule})
     result = FeatureResult(
-        feature_id, as_of[:10], _known_at(known_at), transform.value, None, None,
+        feature_id, as_of, known_at, transform.value, None, None,
         direction, transform.sample_size, transform.status, transform.missing,
         inputs_hash, str(rule.get("version", "1")),
     )
-    conn.execute(
-        "INSERT INTO analysis_features(feature_id, as_of, known_at, value, z_score, percentile, "
-        "direction, sample_size, status, inputs_hash, transform_version, missing_json) "
-        "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT(feature_id, as_of) DO UPDATE SET known_at = excluded.known_at, value = excluded.value, "
-        "direction = excluded.direction, sample_size = excluded.sample_size, status = excluded.status, "
-        "inputs_hash = excluded.inputs_hash, transform_version = excluded.transform_version, "
-        "missing_json = excluded.missing_json",
-        (
-            result.feature_id, result.as_of, result.known_at, result.value, result.z_score,
-            result.percentile, result.direction, result.sample_size, result.status,
-            result.inputs_hash, result.transform_version, _canonical(list(result.missing)),
-        ),
-    )
-    conn.commit()
+    with conn:
+        inserted = conn.execute(
+            "INSERT INTO analysis_features(feature_id, as_of, known_at, value, z_score, percentile, "
+            "direction, sample_size, status, inputs_hash, transform_version, missing_json) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(feature_id, as_of, known_at) DO UPDATE SET inputs_hash = excluded.inputs_hash "
+            "WHERE analysis_features.inputs_hash = excluded.inputs_hash",
+            (
+                result.feature_id, result.as_of, result.known_at, result.value, result.z_score,
+                result.percentile, result.direction, result.sample_size, result.status,
+                result.inputs_hash, result.transform_version, _canonical(list(result.missing)),
+            ),
+        )
+        if not inserted.rowcount:
+            raise _validation("feature already recorded with different inputs at this cutoff")
     return result
 
 
@@ -361,30 +362,31 @@ def compute_composite(conn, composite_id: str, as_of: str, known_at: str) -> Com
         contributions, missing, renormalized, inputs_hash, str(rule.get("version", "1")),
     )
     component_ids = [str(item["feature_id"]) for item in components]
-    conn.execute(
-        "INSERT INTO analysis_composites(composite_id, name, method, component_ids_json, "
-        "weights_json, missing_policy, version, status, definition_sha256) VALUES(?, ?, ?, ?, ?, ?, ?, 'active', ?) "
-        "ON CONFLICT(composite_id) DO UPDATE SET component_ids_json = excluded.component_ids_json, "
-        "weights_json = excluded.weights_json, missing_policy = excluded.missing_policy, version = excluded.version, "
-        "definition_sha256 = excluded.definition_sha256",
-        (
-            composite_id, str(rule.get("name", composite_id)), str(rule.get("method", "weighted_zscore")),
-            _canonical(component_ids), _canonical({key: _text(value) for key, value in weights.items()}),
-            policy, result.version, _hash(rule),
-        ),
-    )
-    conn.execute(
-        "INSERT INTO analysis_composite_values(composite_id, as_of, known_at, value, status, "
-        "contribution_json, missing_json, renormalized_weights_json, inputs_hash) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
-        "ON CONFLICT(composite_id, as_of) DO UPDATE SET known_at = excluded.known_at, value = excluded.value, "
-        "status = excluded.status, contribution_json = excluded.contribution_json, missing_json = excluded.missing_json, "
-        "renormalized_weights_json = excluded.renormalized_weights_json, inputs_hash = excluded.inputs_hash",
-        (
-            composite_id, result.as_of, result.known_at, result.value, result.status,
-            _canonical(result.contributions), _canonical(list(result.missing)),
-            None if result.renormalized_weights is None else _canonical(result.renormalized_weights),
-            result.inputs_hash,
-        ),
-    )
-    conn.commit()
+    with conn:
+        conn.execute(
+            "INSERT INTO analysis_composites(composite_id, name, method, component_ids_json, "
+            "weights_json, missing_policy, version, status, definition_sha256) VALUES(?, ?, ?, ?, ?, ?, ?, 'active', ?) "
+            "ON CONFLICT(composite_id) DO UPDATE SET component_ids_json = excluded.component_ids_json, "
+            "weights_json = excluded.weights_json, missing_policy = excluded.missing_policy, version = excluded.version, "
+            "definition_sha256 = excluded.definition_sha256",
+            (
+                composite_id, str(rule.get("name", composite_id)), str(rule.get("method", "weighted_zscore")),
+                _canonical(component_ids), _canonical({key: _text(value) for key, value in weights.items()}),
+                policy, result.version, _hash(rule),
+            ),
+        )
+        inserted = conn.execute(
+            "INSERT INTO analysis_composite_values(composite_id, as_of, known_at, value, status, "
+            "contribution_json, missing_json, renormalized_weights_json, inputs_hash) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(composite_id, as_of, known_at) DO UPDATE SET inputs_hash = excluded.inputs_hash "
+            "WHERE analysis_composite_values.inputs_hash = excluded.inputs_hash",
+            (
+                composite_id, result.as_of, result.known_at, result.value, result.status,
+                _canonical(result.contributions), _canonical(list(result.missing)),
+                None if result.renormalized_weights is None else _canonical(result.renormalized_weights),
+                result.inputs_hash,
+            ),
+        )
+        if not inserted.rowcount:
+            raise _validation("composite already recorded with different inputs at this cutoff")
     return result

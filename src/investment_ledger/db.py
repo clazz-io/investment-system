@@ -11,9 +11,9 @@ from .ids import sha256_bytes
 from .locks import exclusive_lock
 
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
-LEGACY_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4"})
+LEGACY_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4", "5"})
 _LOCK_TIMEOUT_SECONDS = 30.0
 
 REQUIRED_TABLES = {
@@ -70,6 +70,9 @@ ANALYSIS_TABLES = frozenset({
     "analysis_inference_runs",
     "analysis_weight_sets",
     "analysis_calls",
+    "analysis_call_history",
+    "analysis_sector_state_history",
+    "rule_activations",
 })
 
 MACRO_TABLES = frozenset({
@@ -996,6 +999,104 @@ def v5_checksum() -> str:
     return sha256_bytes(payload.encode("utf-8"))
 
 
+V6_STATEMENTS = (
+    "DROP INDEX IF EXISTS idx_analysis_features_as_of;",
+    "ALTER TABLE analysis_features RENAME TO analysis_features_v5;",
+    """
+    CREATE TABLE IF NOT EXISTS analysis_features (
+        feature_id TEXT NOT NULL,
+        as_of TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        value TEXT,
+        z_score TEXT,
+        percentile TEXT,
+        direction TEXT CHECK(direction IN ('up', 'down', 'flat', 'unknown')),
+        sample_size INTEGER NOT NULL CHECK(sample_size >= 0),
+        status TEXT NOT NULL CHECK(status IN ('ready', 'unverified', 'incomplete', 'stale', 'blocked', 'unknown')),
+        inputs_hash TEXT NOT NULL,
+        transform_version TEXT NOT NULL,
+        missing_json TEXT NOT NULL,
+        PRIMARY KEY(feature_id, as_of, known_at)
+    );
+    """,
+    "INSERT INTO analysis_features SELECT * FROM analysis_features_v5;",
+    "DROP TABLE analysis_features_v5;",
+    "ALTER TABLE analysis_composite_values RENAME TO analysis_composite_values_v5;",
+    """
+    CREATE TABLE IF NOT EXISTS analysis_composite_values (
+        composite_id TEXT NOT NULL REFERENCES analysis_composites(composite_id),
+        as_of TEXT NOT NULL,
+        known_at TEXT NOT NULL,
+        value TEXT,
+        status TEXT NOT NULL CHECK(status IN ('ready', 'unverified', 'incomplete', 'stale', 'blocked', 'unknown')),
+        contribution_json TEXT NOT NULL,
+        missing_json TEXT NOT NULL,
+        renormalized_weights_json TEXT,
+        inputs_hash TEXT NOT NULL,
+        PRIMARY KEY(composite_id, as_of, known_at)
+    );
+    """,
+    "INSERT INTO analysis_composite_values SELECT * FROM analysis_composite_values_v5;",
+    "DROP TABLE analysis_composite_values_v5;",
+    "CREATE INDEX idx_analysis_features_as_of ON analysis_features(as_of, known_at);",
+    """
+    CREATE TABLE IF NOT EXISTS analysis_call_history (
+        id INTEGER PRIMARY KEY,
+        call_id TEXT NOT NULL REFERENCES analysis_calls(call_id),
+        effective_at TEXT NOT NULL,
+        status TEXT NOT NULL,
+        review_at TEXT
+    );
+    """,
+    "CREATE INDEX IF NOT EXISTS idx_call_history_time ON analysis_call_history(call_id, effective_at, id);",
+    "CREATE TABLE IF NOT EXISTS rule_activations "
+    "(id INTEGER PRIMARY KEY, scope TEXT NOT NULL, rule_id TEXT, activated_at TEXT NOT NULL);",
+    "CREATE INDEX IF NOT EXISTS idx_rule_activations ON rule_activations(scope, activated_at);",
+    """
+    INSERT INTO rule_activations(scope, rule_id, activated_at)
+    SELECT a.scope, a.rule_id, a.activated_at FROM active_rules a
+    WHERE NOT EXISTS (SELECT 1 FROM rule_activations h WHERE h.scope = a.scope
+                      AND h.rule_id = a.rule_id AND h.activated_at = a.activated_at);
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS record_rule_insert AFTER INSERT ON active_rules BEGIN
+        INSERT INTO rule_activations(scope, rule_id, activated_at)
+        VALUES(NEW.scope, NEW.rule_id, NEW.activated_at);
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS record_rule_update AFTER UPDATE OF rule_id, activated_at ON active_rules BEGIN
+        INSERT INTO rule_activations(scope, rule_id, activated_at)
+        VALUES(NEW.scope, NEW.rule_id, NEW.activated_at);
+    END;
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS record_rule_delete AFTER DELETE ON active_rules BEGIN
+        INSERT INTO rule_activations(scope, rule_id, activated_at)
+        VALUES(OLD.scope, NULL, strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+    END;
+    """,
+    "CREATE TABLE IF NOT EXISTS analysis_sector_state_history AS SELECT * FROM analysis_sector_states WHERE 0;",
+    "CREATE INDEX IF NOT EXISTS idx_sector_state_history ON analysis_sector_state_history(sector_id, as_of, known_at);",
+    """
+    CREATE TRIGGER IF NOT EXISTS archive_sector_state BEFORE UPDATE ON analysis_sector_states BEGIN
+        INSERT INTO analysis_sector_state_history SELECT * FROM analysis_sector_states
+        WHERE sector_id = OLD.sector_id AND as_of = OLD.as_of;
+    END;
+    """,
+)
+
+
+def v6_checksum() -> str:
+    return sha256_bytes("\n".join(statement.strip() for statement in V6_STATEMENTS).encode("utf-8"))
+
+
+def _backfill_cockpit_history(conn: sqlite3.Connection) -> None:
+    from .cockpit_history import initialize_call_history
+
+    initialize_call_history(conn)
+
+
 def _database_file(conn: sqlite3.Connection) -> Path | None:
     rows = conn.execute("PRAGMA database_list").fetchall()
     main = next((row for row in rows if row[1] == "main"), None)
@@ -1081,6 +1182,15 @@ def _migration_steps() -> tuple[dict[str, object], ...]:
             "extra_ddl": (),
             "post": None,
             "checksum": v5_checksum,
+        },
+        {
+            "version": 6,
+            "description": "point-in-time cockpit history",
+            "statements": V6_STATEMENTS,
+            "columns": (),
+            "extra_ddl": (),
+            "post": _backfill_cockpit_history,
+            "checksum": v6_checksum,
         },
     )
 

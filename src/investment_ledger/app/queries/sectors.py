@@ -7,6 +7,9 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Mapping
 
+from ..calendar import register_utc_clock
+from ...cockpit_history import has_table, next_midnight
+
 
 @dataclass(frozen=True)
 class SectorStateRow:
@@ -40,14 +43,19 @@ def _permission(state: str, evidence: Mapping[str, object]) -> str:
 
 def latest_states(conn: sqlite3.Connection, as_of: date | None = None) -> tuple[SectorStateRow, ...]:
     """Latest state row per sector on or before ``as_of``."""
-    cutoff = None if as_of is None else as_of.isoformat()
+    register_utc_clock(conn)
+    table = "analysis_sector_states"
+    params = ()
+    predicate = ""
+    if as_of is not None:
+        if has_table(conn, "analysis_sector_state_history"):
+            table = "(SELECT * FROM analysis_sector_state_history UNION ALL SELECT * FROM analysis_sector_states)"
+        predicate = "WHERE st.as_of <= ? AND utc_instant(st.known_at) < utc_instant(?) "
+        params = (as_of.isoformat(), next_midnight(as_of))
     rows: dict[str, sqlite3.Row] = {}
     for row in conn.execute(
-        "SELECT s.sector_id, s.name, st.* FROM analysis_sector_states st "
-        "JOIN analysis_sectors s ON s.sector_id = st.sector_id "
-        + ("WHERE st.as_of <= ? " if cutoff is not None else "")
-        + "ORDER BY st.as_of",
-        ((cutoff,) if cutoff is not None else ()),
+        f"SELECT s.name, st.* FROM {table} st JOIN analysis_sectors s ON s.sector_id = st.sector_id "
+        + predicate + "ORDER BY st.as_of, utc_instant(st.known_at)", params,
     ):
         rows[row["sector_id"]] = row
     output: list[SectorStateRow] = []
@@ -101,11 +109,31 @@ def state_history(conn: sqlite3.Connection, sector_id: str, limit: int = 30) -> 
     )
 
 
-def open_calls(conn: sqlite3.Connection, limit: int = 50) -> tuple[dict[str, object], ...]:
-    rows = conn.execute(
-        "SELECT call_id, subject_type, subject_id, claim, direction, horizon, confidence, "
-        "invalidation, review_at, status, decision_impact FROM analysis_calls "
-        "ORDER BY created_at DESC LIMIT ?",
-        (max(1, min(limit, 200)),),
-    ).fetchall()
+def open_calls(conn: sqlite3.Connection, limit: int = 50, *, as_of: date | None = None) -> tuple[dict[str, object], ...]:
+    register_utc_clock(conn)
+    columns = ("c.call_id, c.subject_type, c.subject_id, c.claim, c.direction, c.horizon, "
+               "c.confidence, c.invalidation, c.decision_impact")
+    limit = max(1, min(limit, 200))
+    if as_of is None:
+        rows = conn.execute(f"SELECT {columns}, c.review_at, c.status FROM analysis_calls c "
+                            "ORDER BY utc_instant(c.created_at) DESC, c.call_id LIMIT ?", (limit,))
+    elif has_table(conn, "analysis_call_history"):
+        cutoff = next_midnight(as_of)
+        rows = conn.execute(
+            f"SELECT {columns}, h.review_at, h.status FROM analysis_calls c JOIN analysis_call_history h "
+            "ON h.id = (SELECT id FROM analysis_call_history WHERE call_id=c.call_id "
+            "AND utc_instant(effective_at) < utc_instant(?) ORDER BY utc_instant(effective_at) DESC, id DESC LIMIT 1) "
+            "WHERE utc_instant(c.created_at) < utc_instant(?) ORDER BY utc_instant(c.created_at) DESC, c.call_id LIMIT ?",
+            (cutoff, cutoff, limit),
+        )
+    else:
+        # For read-only v5 files, a replaced review schedule cannot be reconstructed.
+        cutoff = next_midnight(as_of)
+        rows = conn.execute(
+            f"SELECT {columns}, CASE WHEN c.outcome_json IS NULL OR utc_instant(c.review_at)<utc_instant(?) "
+            "THEN c.review_at END AS review_at, CASE WHEN c.outcome_json IS NOT NULL AND "
+            "utc_instant(c.review_at)>=utc_instant(?) THEN 'open' ELSE c.status END AS status "
+            "FROM analysis_calls c WHERE utc_instant(c.created_at)<utc_instant(?) "
+            "ORDER BY utc_instant(c.created_at) DESC, c.call_id LIMIT ?", (cutoff, cutoff, cutoff, limit),
+        )
     return tuple(dict(row) for row in rows)

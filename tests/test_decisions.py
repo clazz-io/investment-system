@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import json
+from contextlib import redirect_stdout
+from datetime import datetime
+from io import StringIO
+from unittest.mock import patch
 import hashlib
 import sqlite3
 import tempfile
@@ -42,7 +46,11 @@ class DecisionFreezeTests(unittest.TestCase):
                 "INSERT INTO universe_snapshots(snapshot_id, week_start, cutoff_ts, account_id, holdings_as_of, "
                 "source_hashes_json, content_sha256, schema_version, verification_status, created_at) "
                 "VALUES('universe_fixture', '2026-08-10', '2026-08-10T15:30:00+08:00', 'a1', '2026-08-08', "
-                "'{}', 'universe-hash', '1', 'verified', '2026-08-10T12:00:00+00:00')"
+                "'{}', 'universe-hash', '1', 'verified', '2026-08-10T07:30:00+00:00')"
+            )
+            self.conn.execute(
+                "INSERT INTO exchange_calendar(exchange, trade_date, is_open, source, verification_status) "
+                "VALUES('SSE', '2026-08-11', 1, 'fixture', 'verified')"
             )
             self.conn.executemany(
                 "INSERT INTO universe_members(snapshot_id, symbol, name, stage, source, eligible, classification_status) "
@@ -73,6 +81,15 @@ class DecisionFreezeTests(unittest.TestCase):
                 "INSERT INTO instrument_classifications(classification_id, symbol, valid_from, stock_type, framework_bucket, "
                 "verification_status, source) VALUES('class-future', '601567', '2026-08-12', 'future', 'future', 'verified', 'future')"
             )
+
+            self.conn.execute(
+                "INSERT INTO import_batches(batch_id, account_id, broker, source_path, file_sha256, imported_at, status) "
+                "VALUES ('fixture-batch','a1','fixture','fixture.csv','early','2026-08-09T00:00:00Z','success')"
+            )
+            self.conn.execute("UPDATE account_snapshots SET source_batch_id='fixture-batch'")
+            self.conn.execute("UPDATE account_snapshot_positions SET source_batch_id='fixture-batch'")
+            self.conn.execute("UPDATE market_prices SET ingested_at='2026-08-09T00:00:00Z'")
+            self.conn.execute("UPDATE instrument_classifications SET known_at='2026-08-09T00:00:00Z'")
 
     def tearDown(self) -> None:
         self.conn.close()
@@ -643,20 +660,189 @@ class DecisionFreezeTests(unittest.TestCase):
         self.assertEqual({'601567', '000682'}, set(first['missing_evidence']))
         self.assertIn('account_gate', first['missing_evidence']['000682'])
 
-    def test_context_excludes_a_future_opening_snapshot(self) -> None:
-        with self.conn:
-            self.conn.execute(
-                "UPDATE universe_snapshots SET holdings_as_of = '2026-08-12' "
-                "WHERE snapshot_id = 'universe_fixture'"
+    def assert_temporal_rejection(self, packet, reason, received="2026-08-11T08:00:00+08:00"):
+        with self.assertRaisesRegex(ValueError, reason):
+            prepare_decision_context(
+                self.conn, packet["universe_snapshot_id"], packet["as_of_date"], packet["cutoff_ts"],
+                packet["next_session_date"], packet["rule_id"],
             )
+        with self.assertRaisesRegex(ValueError, reason):
+            freeze_decision_packet(self.conn, self.write_packet(packet), received)
+        for table in ("decision_batches", "decision_active_slots", "decision_snapshots"):
+            self.assertEqual(0, self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
 
-        context = prepare_decision_context(
-            self.conn, 'universe_fixture', '2026-08-10', '2026-08-10T15:30:00+08:00',
-            '2026-08-11', 'rule_fixture'
-        )
+    def test_rejects_universe_unavailable_at_cutoff_in_context_and_freeze(self):
+        for field, value in (
+            ("holdings_as_of", "2026-08-11"),
+            ("week_start", "2026-08-17"),
+            ("cutoff_ts", "2026-08-10T07:30:00.000001Z"),
+            ("created_at", "2026-08-10T07:30:00.000001Z"),
+        ):
+            with self.subTest(field=field):
+                original = self.conn.execute(f"SELECT {field} FROM universe_snapshots").fetchone()[0]
+                self.conn.execute(f"UPDATE universe_snapshots SET {field}=?", (value,))
+                self.conn.commit()
+                try:
+                    self.assert_temporal_rejection(self.packet(), "universe")
+                finally:
+                    self.conn.execute(f"UPDATE universe_snapshots SET {field}=?", (original,))
+                    self.conn.commit()
 
-        self.assertIsNone(context['opening_portfolio']['as_of_date'])
-        self.assertEqual([], context['opening_portfolio']['positions'])
+    def test_rule_registered_after_cutoff_rejected_in_context_and_freeze(self):
+        with self.conn:
+            self.conn.execute("UPDATE rule_versions SET created_at='2026-08-10T07:30:00.000001Z'")
+        self.assert_temporal_rejection(self.packet(), "rule")
+
+    def test_new_freeze_honours_active_risk_rule_at_evidence_cutoff(self):
+        with self.conn:
+            self.conn.execute("INSERT INTO rule_versions VALUES ('other', '{}', 'other-hash', '2026-08-01T00:00:00Z')")
+            self.conn.execute("INSERT INTO active_rules(scope, rule_id, activated_at, activated_by) "
+                              "VALUES ('risk', 'other', '2026-08-09T16:00:00Z', 'fixture')")
+        self.assert_temporal_rejection(self.packet(), "rule")
+
+    def test_cli_backdated_receipt_cannot_make_late_packet_ready(self):
+        from investment_ledger.cli import main
+        path = self.write_packet(self.packet())
+        out = StringIO()
+        with patch("investment_ledger.app.ports.SystemClock.now", return_value=datetime.fromisoformat("2026-08-11T02:00:00Z")), redirect_stdout(out):
+            code = main(["freeze-decisions", "--db", str(self.root / "ledger.sqlite3"), "--file", str(path),
+                         "--received-at", "2026-08-11T08:00:00+08:00"])
+        self.assertEqual(0, code)
+        result = json.loads(out.getvalue())
+        self.assertEqual("late", result["status"])
+        self.assertEqual(0, self.conn.execute("SELECT COUNT(*) FROM decision_active_slots").fetchone()[0])
+        detail = self.conn.execute("SELECT detail_json FROM audit_log WHERE action='decision.freeze'").fetchone()
+        self.assertEqual("2026-08-11T08:00:00+08:00", json.loads(detail[0])["client_prepared_at"])
+
+    def test_packet_cannot_extend_execution_cutoff_to_evening_or_next_day(self):
+        for claimed in ("2026-08-11T22:00:00+08:00", "2026-08-12T09:15:00+08:00"):
+            with self.subTest(claimed=claimed), self.assertRaisesRegex(ValueError, "execution_cutoff_ts"):
+                freeze_decision_packet(self.conn, self.write_packet(self.packet(execution_cutoff_ts=claimed)),
+                                       "2026-08-11T19:00:00+08:00")
+        self.assertEqual(0, self.conn.execute("SELECT COUNT(*) FROM decision_active_slots").fetchone()[0])
+
+    def test_rejects_skipped_next_session_and_unverifiable_calendar(self):
+        with self.conn:
+            self.conn.execute("INSERT INTO exchange_calendar(exchange,trade_date,is_open,source,verification_status) "
+                              "VALUES ('SSE','2026-08-12',1,'fixture','verified')")
+        delayed = self.packet(next_session_date="2026-08-12", execution_cutoff_ts="2026-08-12T09:15:00+08:00",
+                              orders=[self.buy_order(valid_from="2026-08-12", valid_until="2026-08-12")])
+        self.assert_temporal_rejection(delayed, "next_session_date")
+        with self.conn:
+            self.conn.execute("DELETE FROM exchange_calendar WHERE trade_date='2026-08-11'")
+        with self.assertRaisesRegex(ValueError, "calendar"):
+            freeze_decision_packet(self.conn, self.write_packet(delayed), "2026-08-12T08:00:00+08:00")
+        with self.conn:
+            self.conn.execute("INSERT INTO exchange_calendar(exchange,trade_date,is_open,source,verification_status) "
+                              "VALUES ('SSE','2026-08-11',0,'fixture','unverified')")
+        with self.assertRaisesRegex(ValueError, "calendar"):
+            freeze_decision_packet(self.conn, self.write_packet(delayed), "2026-08-12T08:00:00+08:00")
+        with self.conn:
+            self.conn.execute("UPDATE exchange_calendar SET verification_status='verified'")
+        holiday = freeze_decision_packet(self.conn, self.write_packet(delayed), "2026-08-12T01:15:00Z")
+        self.assertEqual("ready", holiday.status)
+
+    def test_retry_uses_frozen_calendar_without_reclassifying_old_decision(self):
+        path = self.write_packet(self.packet())
+        original = freeze_decision_packet(self.conn, path, "2026-08-11T01:15:00Z")
+        with self.conn:
+            self.conn.execute("UPDATE exchange_calendar SET is_open=0")
+        retry = freeze_decision_packet(self.conn, path, "2026-08-13T01:15:00Z")
+        self.assertTrue(retry.duplicate)
+        self.assertEqual(original.batch_id, retry.batch_id)
+        self.assertEqual("ready", retry.status)
+        generation = json.loads(self.conn.execute("SELECT generation_json FROM decision_batches").fetchone()[0])
+        self.assertEqual("sse-next-session-0915-v1", generation["deadline_rule"])
+        self.assertEqual(64, len(generation["calendar_sha256"]))
+
+    def test_missing_calendar_allows_research_context_and_prevents_ready_freeze(self):
+        with self.conn:
+            self.conn.execute("DELETE FROM exchange_calendar")
+        ctx = prepare_decision_context(self.conn, "universe_fixture", "2026-08-10", "2026-08-10T15:30:00+08:00",
+                                       "2026-08-11", "rule_fixture")
+        self.assertEqual("calendar_unverified", ctx["calendar_status"])
+        self.assertIsNone(ctx["execution_cutoff_ts"])
+        with self.assertRaisesRegex(ValueError, "calendar_unverified"):
+            freeze_decision_packet(self.conn, self.write_packet(self.packet()), "2026-08-11T01:15:00Z")
+        self.assertEqual(0, self.conn.execute("SELECT COUNT(*) FROM decision_active_slots").fetchone()[0])
+
+    def test_intraday_context_excludes_same_day_close_and_end_of_day_snapshot(self):
+        with self.conn:
+            self.conn.execute("UPDATE universe_snapshots SET cutoff_ts='2026-08-09T12:00:00Z', "
+                              "created_at='2026-08-09T13:00:00Z'")
+            self.conn.execute("INSERT INTO market_prices(symbol, trade_date, high, low, close, source, ingested_at) "
+                              "VALUES ('601567', '2026-08-10', '88', '88', '88', 'fixture', '2026-08-10T07:01:00Z')")
+            self.conn.execute("INSERT INTO account_snapshots(account_id, as_of_date, cash, source_batch_id) "
+                              "VALUES ('a1','2026-08-10','99999','fixture-batch')")
+        def context(at):
+            return prepare_decision_context(self.conn, "universe_fixture", "2026-08-10", at,
+                                            "2026-08-11", "rule_fixture")
+        early = context("2026-08-10T14:59:59+08:00")
+        self.assertEqual("2026-08-08", early["prices"]["601567"]["trade_date"])
+        self.assertEqual("2026-08-08", early["current_portfolio"]["as_of_date"])
+        with self.conn:
+            self.conn.execute("UPDATE market_prices SET close='77' WHERE trade_date='2026-08-10'")
+            self.conn.execute("UPDATE account_snapshots SET cash='88888' WHERE as_of_date='2026-08-10'")
+        self.assertEqual(early["context_sha256"], context("2026-08-10T14:59:59+08:00")["context_sha256"])
+        after = context("2026-08-10T15:30:00+08:00")
+        self.assertEqual("77", after["prices"]["601567"]["close"])
+        self.assertEqual("2026-08-10", after["current_portfolio"]["as_of_date"])
+
+    def test_retroactive_inputs_arriving_later_do_not_change_old_context(self):
+        def context(at):
+            return prepare_decision_context(self.conn, "universe_fixture", "2026-08-10", at,
+                                            "2026-08-11", "rule_fixture")
+        cutoff = "2026-08-10T15:30:00+08:00"
+        before = context(cutoff)
+        with self.conn:
+            self.conn.execute("INSERT INTO import_batches(batch_id,account_id,broker,source_path,file_sha256,imported_at,status) "
+                              "VALUES ('late','a1','fixture','late.csv','late','2026-08-10T07:30:00.000001Z','success')")
+            self.conn.execute("INSERT INTO account_snapshots(account_id,as_of_date,cash,source_batch_id) "
+                              "VALUES ('a1','2026-08-09','123456','late')")
+            self.conn.execute("INSERT INTO account_snapshot_positions(account_id,as_of_date,symbol,name,quantity,verification_status,source_batch_id) "
+                              "VALUES ('a1','2026-08-08','000682','fixture','999','verified','late')")
+            self.conn.execute("INSERT INTO market_prices(symbol,trade_date,high,low,close,source,ingested_at) "
+                              "VALUES ('601567','2026-08-09','88','88','88','fixture','2026-08-10T07:30:00.000001Z')")
+            self.conn.execute("INSERT INTO instrument_classifications(classification_id,symbol,valid_from,industry,verification_status,source,known_at) "
+                              "VALUES ('retro','601567','2026-08-09','new industry','verified','fixture','2026-08-10T07:30:00.000001Z')")
+        older = context(cutoff)
+        self.assertEqual(before["prices"], older["prices"])
+        self.assertEqual(before["classifications"], older["classifications"])
+        self.assertEqual(before["opening_portfolio"], older["opening_portfolio"])
+        self.assertEqual(before["current_portfolio"], older["current_portfolio"])
+        self.assertEqual(before["context_sha256"], older["context_sha256"])
+        newer = context("2026-08-10T15:30:00.000001+08:00")
+        self.assertEqual("88", newer["prices"]["601567"]["close"])
+        self.assertEqual("2026-08-09", newer["classifications"]["601567"]["valid_from"])
+        self.assertEqual("123456", newer["current_portfolio"]["summary"]["cash"])
+
+    def test_undated_inputs_cannot_become_original_decision_evidence(self):
+        with self.conn:
+            self.conn.execute("UPDATE market_prices SET ingested_at=NULL")
+            self.conn.execute("UPDATE instrument_classifications SET known_at=NULL")
+            self.conn.execute("UPDATE account_snapshots SET source_batch_id=NULL")
+        ctx = prepare_decision_context(self.conn, "universe_fixture", "2026-08-10", "2026-08-10T15:30:00+08:00",
+                                       "2026-08-11", "rule_fixture")
+        self.assertFalse(ctx["prices"])
+        self.assertFalse(ctx["classifications"])
+        self.assertIsNone(ctx["opening_portfolio"]["as_of_date"])
+        self.assertIsNone(ctx["current_portfolio"]["as_of_date"])
+        self.assertIn("price_known_by_cutoff", ctx["missing_evidence"]["601567"])
+        self.assertIn("classification_known_by_cutoff", ctx["missing_evidence"]["601567"])
+        self.assertIn("snapshot_known_by_cutoff", ctx["missing_evidence"]["601567"])
+
+    def test_new_import_receipts_preserve_subsecond_cutoff_boundary(self):
+        from investment_ledger import holdings, prices, universe
+        instant = datetime.fromisoformat("2026-08-10T07:30:00.000001+00:00")
+        for module in (holdings, prices, universe):
+            with self.subTest(module=module.__name__), patch.object(module, "datetime", wraps=datetime) as clock:
+                clock.now.return_value = instant
+                self.assertEqual(instant.isoformat(), module._utc_now())
+
+    def test_freeze_cannot_claim_knowledge_later_than_actual_receipt(self):
+        with self.assertRaisesRegex(ValueError, "received_at"):
+            freeze_decision_packet(self.conn, self.write_packet(self.packet()), "2026-08-10T07:29:59.999999Z")
+        self.assertEqual(0, self.conn.execute("SELECT COUNT(*) FROM decision_active_slots").fetchone()[0])
 
     def test_context_cutoff_uses_shanghai_date_and_excludes_later_same_day_evidence(self) -> None:
         with self.conn:

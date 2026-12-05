@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from ...db import SCHEMA_VERSION, validate_schema
+from ...macro_evaluation import feature_health_rows
 from ...macro_models import load_indicator_registry, load_research_registry
 
 
@@ -229,20 +230,13 @@ def validation_result(conn: sqlite3.Connection) -> dict[str, object]:
                     "series_id": row["series_id"],
                     "scheduled_at": row["scheduled_at"],
                 })
+        insufficient, blocked = feature_health_rows(conn)
         macro_insufficient = [
             {"feature_id": row["feature_id"], "as_of": row["as_of"], "status": row["status"]}
-            for row in conn.execute(
-                "SELECT feature_id, as_of, status FROM analysis_features "
-                "WHERE status IN ('incomplete', 'unknown') OR sample_size = 0"
-            )
+            for row in insufficient
         ]
         macro_replay_blockers = [
-            {"subject": row[0], "as_of": row[1], "status": row[2]}
-            for row in conn.execute(
-                "SELECT feature_id, as_of, status FROM analysis_features WHERE status = 'blocked' "
-                "UNION ALL SELECT composite_id, as_of, status FROM analysis_composite_values WHERE status = 'blocked' "
-                "UNION ALL SELECT rule_id, test_end, status FROM analysis_rule_evaluations WHERE status = 'blocked'"
-            )
+            {"subject": row[0], "as_of": row[1], "status": row[2]} for row in blocked
         ]
     add("macro_missing_series", macro_missing_series)
     add("macro_stale_releases", macro_stale_releases)

@@ -18,7 +18,7 @@ from .comparison import ComparisonRequest, run_comparison
 from .comparison_models import CostModel
 from .comparison_reports import write_comparison_reports
 from .db import SCHEMA_VERSION, connect, initialize, validate_schema
-from .decisions import freeze_decision_packet, prepare_decision_context
+from .decisions import prepare_decision_context
 from .event_study import write_event_study
 from .holdings import import_holdings
 from .industry_profiles import (
@@ -65,6 +65,12 @@ def _parser() -> argparse.ArgumentParser:
     trade_import.add_argument("--account", required=True)
     trade_import.add_argument("--broker", required=True, choices=("gf", "legacy"))
     trade_import.add_argument("--file", required=True)
+
+    calendar = sub.add_parser("import-calendar", help="import documented exchange sessions from a local CSV")
+    calendar.add_argument("--db", required=True)
+    calendar.add_argument("--file", required=True)
+    calendar.add_argument("--source", required=True)
+    calendar.add_argument("--verification-status", choices=("verified", "unverified"), default="unverified")
 
     price_import = sub.add_parser("import-prices")
     price_import.add_argument("--db", required=True)
@@ -149,7 +155,7 @@ def _parser() -> argparse.ArgumentParser:
     freeze = sub.add_parser("freeze-decisions")
     freeze.add_argument("--db", required=True)
     freeze.add_argument("--file", required=True)
-    freeze.add_argument("--received-at", required=True)
+    freeze.add_argument("--received-at", help="optional client-declared time for audit; the local clock supplies the receipt")
 
     compare = sub.add_parser("compare")
     compare.add_argument("--db", required=True)
@@ -572,7 +578,7 @@ def _persist_rules(conn: sqlite3.Connection, rules: object) -> None:
                 rules.rule_id,
                 json.dumps(rules.payload(), ensure_ascii=True, sort_keys=True),
                 rules.content_sha256,
-                datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+                datetime.now(timezone.utc).isoformat(),
             ),
         )
 
@@ -754,6 +760,12 @@ def _execute(args: argparse.Namespace) -> None:
                 f"batch_id={result.batch_id} rows={result.imported_rows} "
                 f"duplicate={str(result.duplicate).lower()}"
             )
+        elif args.command == "import-calendar":
+            from .app.calendar import import_calendar_csv
+
+            count = import_calendar_csv(conn, Path(args.file).read_bytes(), source=args.source,
+                                        verification_status=args.verification_status)
+            _print_json({"rows": count, "verification_status": args.verification_status})
         elif args.command == "import-prices":
             print(f"inserted_prices={import_prices(conn, Path(args.file))}")
         elif args.command == "classify":
@@ -885,12 +897,17 @@ def _execute(args: argparse.Namespace) -> None:
                 "universe_snapshot_id": args.universe_id,
             })
         elif args.command == "freeze-decisions":
-            result = freeze_decision_packet(
-                conn,
-                packet_path=Path(args.file),
-                received_at=args.received_at,
+            from .app.commands.decisions import FreezeDecisionCommand, freeze_decision
+            from .app.ports import Actor, SystemClock
+
+            declared = None if args.received_at is None else datetime.fromisoformat(args.received_at.replace("Z", "+00:00"))
+            if declared is not None and declared.tzinfo is None:
+                raise ValueError("--received-at must include a timezone")
+            result = freeze_decision(
+                conn, SystemClock(), FreezeDecisionCommand(Path(args.file).expanduser().read_bytes(), Actor("local-cli"), declared),
             )
-            _print_json(asdict(result))
+            _print_json({**result.to_dict(), "received_at": result.received_at.isoformat(),
+                         "orders": [asdict(order) for order in result.orders]})
         elif args.command == "compare":
             date_from = _canonical_date(args.date_from, "date_from")
             date_to = _canonical_date(args.date_to, "date_to")

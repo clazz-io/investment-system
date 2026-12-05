@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import io
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .db import import_transaction
@@ -47,7 +48,7 @@ def import_classifications(conn: sqlite3.Connection, path: Path | str) -> int:
 
 
 def import_classifications_bytes(
-    conn: sqlite3.Connection, data: bytes, *, manage_transaction: bool = True
+    conn: sqlite3.Connection, data: bytes, *, known_at: str | None = None, manage_transaction: bool = True
 ) -> int:
     try:
         text = data.decode("utf-8-sig")
@@ -73,6 +74,7 @@ def import_classifications_bytes(
             raise ValueError(f"row {row_no}: source is required")
         parsed.append(normalized)
 
+    registered = known_at or datetime.now(timezone.utc).isoformat()
     inserted = 0
     with import_transaction(conn, manage_transaction=manage_transaction):
         for row in parsed:
@@ -89,8 +91,8 @@ def import_classifications_bytes(
             cursor = conn.execute(
                 "INSERT INTO instrument_classifications(classification_id, symbol, valid_from, "
                 "valid_to, stock_type, framework_bucket, industry, industry_chain, profit_driver, "
-                "trade_risk, verification_status, source) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "trade_risk, verification_status, source, known_at) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
                 "ON CONFLICT(classification_id) DO NOTHING",
                 (
                     classification_id,
@@ -105,6 +107,7 @@ def import_classifications_bytes(
                     row["trade_risk"],
                     row["verification_status"],
                     row["source"],
+                    registered,
                 ),
             )
             inserted += max(cursor.rowcount, 0)

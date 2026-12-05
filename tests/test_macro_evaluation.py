@@ -41,8 +41,9 @@ class MacroEvaluationFixture(unittest.TestCase):
         self.insert_feature(known_at="2026-10-25T09:00:00+00:00")
 
         before_release = replay_state(self.conn, "TEST_FEATURE", "2026-10-21")
-        self.assertEqual("blocked", before_release.status)
-        self.assertIn("TEST_FEATURE", before_release.blocked_features)
+        self.assertEqual("incomplete", before_release.status)
+        self.assertEqual((), before_release.blocked_features)
+        self.assertEqual(("TEST_FEATURE",), before_release.missing_features)
         self.assertEqual(1, before_release.missing_count)
 
         after_release = replay_state(self.conn, "TEST_FEATURE", "2026-10-26")
@@ -112,6 +113,20 @@ class MacroEvaluationFixture(unittest.TestCase):
         self.assertEqual("0.5", report.test_coverage)
         self.assertIsNotNone(report.baseline_accuracy)
         self.assertIn("baseline_accuracy", report.to_dict()["directional_rule_stability"])
+
+    def test_health_uses_only_latest_visible_business_day_vintage(self) -> None:
+        health = DataHealthService()
+        before = health.evaluate(self.conn, as_of=date(2026, 10, 20))
+        self.insert_feature(known_at="2026-10-20T17:00:00+00:00", status="blocked")
+        self.assertEqual(before, health.evaluate(self.conn, as_of=date(2026, 10, 20)))
+        self.insert_feature(known_at="2026-10-26T09:00:00+00:00", status="ready")
+        self.assertIn("macro_replay_blocked", {
+            issue.code for issue in health.evaluate(self.conn, as_of=date(2026, 10, 25)).blocking
+        })
+        self.assertNotIn("macro_replay_blocked", {
+            issue.code for issue in health.evaluate(self.conn, as_of=date(2026, 10, 26)).blocking
+        })
+        self.assertEqual(0, validation_result(self.conn)["checks"]["macro_replay_blockers"])
 
     def test_macro_health_surfaces_missing_series_and_replay_blockers(self) -> None:
         self.insert_feature(known_at="2026-10-25T09:00:00+00:00", status="blocked")

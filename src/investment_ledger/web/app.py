@@ -197,11 +197,11 @@ def create_app(
         )
         return response
 
-    def _dashboard_json(account_ref: str | None) -> dict[str, object]:
+    def _dashboard_json(account_ref: str | None, as_of: date | None = None) -> dict[str, object]:
         conn = pool.connect()
         try:
             account_id = None if account_ref is None else _resolve_account(pool, account_ref)
-            board = dashboard_queries.build(conn, as_of=_shanghai_today(clock), account_id=account_id)
+            board = dashboard_queries.build(conn, as_of=as_of or _shanghai_today(clock), account_id=account_id)
             return to_json(board)
         finally:
             conn.close()
@@ -253,8 +253,8 @@ def create_app(
             conn.close()
 
     @app.get("/api/v1/dashboard", dependencies=[RequireSession])
-    def api_dashboard(account: str | None = None) -> dict[str, object]:
-        return _dashboard_json(account)
+    def api_dashboard(account: str | None = None, as_of: date | None = None) -> dict[str, object]:
+        return _dashboard_json(account, as_of)
 
     @app.get("/api/v1/data-health", dependencies=[RequireSession])
     def api_data_health(account: str | None = None) -> dict[str, object]:
@@ -276,12 +276,15 @@ def create_app(
         conn = pool.connect()
         try:
             day = date.fromisoformat(as_of) if as_of else _shanghai_today(clock)
-            snapshot_date, rows = portfolio_queries.positions(conn, account_id, day)
+            holdings = portfolio_queries.holdings_at(conn, account_id, day)
+            snapshot_date, rows = portfolio_queries.positions(conn, account_id, day, holdings=holdings)
             return to_json({
                 "account_ref": account_ref,
                 "snapshot_date": snapshot_date,
                 "as_of": day.isoformat(),
                 "positions": rows,
+                "holdings_status": holdings.status,
+                "reason_codes": holdings.reasons,
             })
         finally:
             conn.close()
@@ -326,18 +329,17 @@ def create_app(
             conn.close()
 
     @app.get("/api/v1/sectors", dependencies=[RequireSession])
-    def api_sectors(as_of: str | None = None) -> dict[str, object]:
+    def api_sectors(as_of: date | None = None) -> dict[str, object]:
         from ..app.queries import sectors as sector_queries
-        from datetime import date as date_type
 
         conn = pool.connect()
         try:
-            day = None if as_of is None else date_type.fromisoformat(as_of)
+            day = as_of or _shanghai_today(clock)
             states = sector_queries.latest_states(conn, day)
             return to_json({
-                "as_of": as_of,
+                "as_of": day.isoformat(),
                 "states": states,
-                "open_calls": sector_queries.open_calls(conn),
+                "open_calls": sector_queries.open_calls(conn, as_of=day),
             })
         finally:
             conn.close()
@@ -354,8 +356,8 @@ def create_app(
         return _render(request, "login.html", {})
 
     @app.get("/", dependencies=[RequireSession])
-    def today_page(request: Request):
-        payload = _dashboard_json(None)
+    def today_page(request: Request, as_of: date | None = None):
+        payload = _dashboard_json(None, as_of)
         return _render(request, "today.html", {"dashboard": payload})
 
     @app.get("/data", dependencies=[RequireSession])
@@ -370,32 +372,36 @@ def create_app(
             conn.close()
 
     @app.get("/portfolio/{account_ref}", dependencies=[RequireSession])
-    def portfolio_page(request: Request, account_ref: str):
+    def portfolio_page(request: Request, account_ref: str, as_of: date | None = None):
         account_id = _resolve_account(pool, account_ref)
         conn = pool.connect()
         try:
-            day = _shanghai_today(clock)
-            snapshot_date, position_rows = portfolio_queries.positions(conn, account_id, day)
-            risk = portfolio_queries.risk_view(conn, account_id, day)
+            day = as_of or _shanghai_today(clock)
+            holdings = portfolio_queries.holdings_at(conn, account_id, day)
+            snapshot_date, position_rows = portfolio_queries.positions(conn, account_id, day, holdings=holdings)
+            risk = portfolio_queries.risk_view(conn, account_id, day, holdings=holdings)
             return _render(request, "portfolio.html", {
                 "account_ref": account_ref,
                 "snapshot_date": snapshot_date,
                 "positions": to_json(position_rows),
+                "as_of": day.isoformat(),
+                "holdings_status": holdings.status,
                 "risk": None if risk is None else to_json(risk),
             })
         finally:
             conn.close()
 
     @app.get("/sectors", dependencies=[RequireSession])
-    def sectors_page(request: Request):
+    def sectors_page(request: Request, as_of: date | None = None):
         from ..app.queries import sectors as sector_queries
 
         conn = pool.connect()
         try:
-            states = sector_queries.latest_states(conn)
+            day = as_of or _shanghai_today(clock)
+            states = sector_queries.latest_states(conn, day)
             return _render(request, "sectors.html", {
                 "states": to_json(states),
-                "calls": to_json(sector_queries.open_calls(conn)),
+                "calls": to_json(sector_queries.open_calls(conn, as_of=day)),
             })
         finally:
             conn.close()
