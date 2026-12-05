@@ -27,6 +27,9 @@ class Source:
 
 
 SOURCES = {
+    "CN_JYG_ALUMINA_BULLETIN": Source("www.jyg.gov.cn", r"/gxj/ztzl/gyyxyfz/art/\d{4}/art_[0-9a-f]{32}\.html",
+                                     "alumina", "CNY", 35, "地方工业价格旬报",
+                                     "嘉峪关含税月均价，日期是公告日，经济所属月待核，禁止直接配对旬均铝价"),
     "CN_NBS_AL_A00": Source("www.stats.gov.cn", r"/(?:sj/(?:zxfb|zxfbhjd)|xxgk/sjfb/zxfb2020)/\d{6}/t\d{8}_\d+\.html",
                             "a00", "CNY", 17, "每旬，节假日可能停报", "全国流通领域批发和销售均价；税基未核证"),
     "CN_NEA_GRID_YTD": Source("www.nea.gov.cn", r"/\d{8}/[a-f0-9]{32}/c\.html",
@@ -128,6 +131,13 @@ def parse_release(sid, url, data):
                 raise ValueError("unexpected inventory columns")
             values.extend(r[3] for r in table if len(r) == 10 and r[0] == "总计")
         title = f"上海期货交易所库存周报 {end}"
+    elif source.method == "alumina":
+        if not re.fullmatch(r"重点工业产品价格旬报[（(]\d{1,2}月[上中下]旬[）)]", title) or not published:
+            raise ValueError("unexpected industrial price bulletin")
+        start = end = datetime.fromisoformat(published).date()
+        values = [r[2] for t in page.tables if ["产品名称", "价格(含税)"] in t
+                  and any(h[:2] == ["单位", "当旬(月)均价"] for h in t)
+                  for r in t if len(r) == 7 and r[:2] == ["氧化铝", "元/吨"] and r[-1] == "此价格为月均价"]
     elif source.method == "a00":
         m = re.fullmatch(r"(\d{4})年(\d{1,2})月([上中下])旬流通领域重要生产资料市场价格变动情况", title)
         if not m:

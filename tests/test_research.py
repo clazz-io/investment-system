@@ -62,6 +62,15 @@ class ResearchDataTests(unittest.TestCase):
             self.load(revision=4)
         self.assertEqual(1, self.conn.execute("SELECT count(*) FROM documents").fetchone()[0])
 
+    def test_changed_page_wrapper_retains_canonical_receipt(self):
+        self.load(verified=True)
+        repeat = self.load(data=sample() + b"<!-- new rendering -->", verified=True)
+        self.assertTrue(repeat["duplicate"])
+        entries = [json.loads(r[0]) for r in self.conn.execute(
+            "SELECT detail_json FROM audit_log WHERE action='research.import' ORDER BY seq")]
+        self.assertEqual(entries[0]["document_id"], entries[1]["document_id"])
+        self.assertNotEqual(entries[0]["raw_sha256"], entries[1]["raw_sha256"])
+
     def test_missing_unit_time_and_source(self):
         for data in (sample(unit="公斤"), sample(value=""), sample(value="NaN"),
                      sample().replace(b"2026/04/04", b"2027/04/04"),
@@ -87,3 +96,45 @@ class ResearchDataTests(unittest.TestCase):
             ingest_releases(self.conn, self.clock, Actor(), SID,
                             [dict(release, release_id="new"), dict(release, actual="2")])
         self.assertEqual(1, self.conn.execute("SELECT count(*) FROM analysis_releases").fetchone()[0])
+
+
+class AluminumTests(unittest.TestCase):
+    def scenario(self):
+        path = Path(__file__).resolve().parents[1] / "examples/synthetic/aluminum-scenario.json"
+        return json.loads(path.read_text())
+
+    def test_cost_spread_sensitivity_and_missing(self):
+        from decimal import Decimal
+        from investment_ledger.aluminum import margin
+        inputs = self.scenario()
+        before = margin(inputs)
+        self.assertEqual(Decimal(15168), Decimal(before["cost"]))
+        self.assertEqual(Decimal(5832), Decimal(before["spread"]))
+        inputs["inputs"]["aluminum"]["value"] = "20500"
+        inputs["inputs"]["alumina"]["value"] = "1600"
+        self.assertEqual(Decimal(1430), Decimal(margin(inputs)["spread"]) - Decimal(before["spread"]))
+        del inputs["inputs"]["electricity"]
+        self.assertIsNone(margin(inputs)["spread"])
+
+    def test_reject_mixed_tax_period_and_units(self):
+        from investment_ledger.aluminum import margin
+        for field, value in (("tax_basis", "inclusive"), ("unit", "USD/t"), ("period_end", "2025-12-31")):
+            data = self.scenario()
+            data["inputs"]["alumina"][field] = value
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                margin(data)
+
+    def test_price_alone_leaves_operations_unknown(self):
+        from investment_ledger.app.queries.industries import aluminum_report
+        with tempfile.TemporaryDirectory() as tmp:
+            conn = connect(Path(tmp)/"synthetic.db")
+            self.addCleanup(conn.close)
+            initialize(conn)
+            clock = FixedClock(datetime(2026, 4, 5, tzinfo=timezone.utc))
+            import_release(conn, clock, SID, URL, sample(), verified=True)
+            report = aluminum_report(conn, "2026-04-05")
+            self.assertEqual(len(report["observations"]), 1)
+            self.assertIsNone(report["observed_margin"]["spread"])
+            self.assertTrue(all(v.startswith("unknown") for v in report["evidence"].values()))
+            self.assertEqual([], report["company_disclosures"])
+            self.assertEqual(report, aluminum_report(conn, "2026-04-05"))

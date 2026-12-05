@@ -1,0 +1,20 @@
+[
+  {
+    "symbol": "000807.SZ",
+    "name": "云铝股份",
+    "industry": "aluminum",
+    "period": "2026H1",
+    "known_at": "2026-12-05T05:04:39.163498+00:00",
+    "scope": "氧化铝分部向集团内部供货，原铝分部对外销售；核对分部间抵消与外购比例。",
+    "source": "https://static.cninfo.com.cn/finalpage/2026-08-28/1225522152.PDF#page=134"
+  },
+  {
+    "symbol": "000933.SZ",
+    "name": "神火股份",
+    "industry": "aluminum",
+    "period": "2026H1",
+    "known_at": "2026-12-05T05:04:39.163498+00:00",
+    "scope": "铝与煤炭分业；新疆基地配套燃煤机组和阳极生产线，分基地核算能源及原料。",
+    "source": "https://static.cninfo.com.cn/finalpage/2026-07-28/1225442512.PDF#page=13"
+  }
+]

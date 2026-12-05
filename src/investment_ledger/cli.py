@@ -666,7 +666,11 @@ def _execute(args: argparse.Namespace) -> None:
     if args.command == "research":
         from .research_cli import execute
         try:
-            _print_json(execute(args))
+            result = execute(args)
+            if isinstance(result, str):
+                print(result)
+            else:
+                _print_json(result)
         except (ValueError, OSError, AppError) as exc:
             _print_json({"status": "error", "reason": str(exc)})
             raise SystemExit(1) from exc

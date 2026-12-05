@@ -1,0 +1,63 @@
+{
+  "period_end": "2026-01-31",
+  "tax_basis": "exclusive",
+  "cost_scope": "synthetic other cost includes depreciation",
+  "inputs": {
+    "aluminum": {
+      "value": "21000",
+      "unit": "CNY/t",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    },
+    "alumina": {
+      "value": "2600",
+      "unit": "CNY/t",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    },
+    "electricity": {
+      "value": "0.40",
+      "unit": "CNY/kWh",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    },
+    "anode": {
+      "value": "4500",
+      "unit": "CNY/t",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    },
+    "other": {
+      "value": "2500",
+      "unit": "CNY/t",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    },
+    "alumina_use": {
+      "value": "1.93",
+      "unit": "t/t",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    },
+    "power_use": {
+      "value": "13500",
+      "unit": "kWh/t",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    },
+    "anode_use": {
+      "value": "0.5",
+      "unit": "t/t",
+      "period_end": "2026-01-31",
+      "source_ref": "handbook-synthetic-scenario",
+      "tax_basis": "exclusive"
+    }
+  }
+}

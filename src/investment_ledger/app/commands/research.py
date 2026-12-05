@@ -35,11 +35,15 @@ def import_release(conn, clock, sid, url, data, *, revision=0, verified=False, d
     document_id = stable_id("release", key, revision, body_hash)
 
     def check_version():
-        rows = conn.execute("SELECT version, content_sha256 FROM documents WHERE kind='research_release' "
+        rows = conn.execute("SELECT version, content_sha256, content_markdown FROM documents WHERE kind='research_release' "
                             "AND document_key=? ORDER BY version DESC", (key,)).fetchall()
         for row in rows:
             if row["version"] == revision:
                 if row["content_sha256"] != body_hash:
+                    # CMS pages can regenerate timestamps without changing the fact.
+                    previous = json.loads(row["content_markdown"])
+                    if dict(previous, raw_sha256=digest) == receipt:
+                        return True
                     raise VintageConflict(f"conflicting release {key} revision {revision}; review both originals")
                 return True
         expected = rows[0]["version"] + 1 if rows else 0
@@ -62,9 +66,12 @@ def import_release(conn, clock, sid, url, data, *, revision=0, verified=False, d
                           published_at=published or now, known_at=now,
                           verification_status=status if published else "unverified")
             ingest_observations(conn, clock, actor, sid, [record], manage_transaction=False)
+        if duplicate:
+            document_id = conn.execute("SELECT document_id FROM documents WHERE kind='research_release' "
+                                       "AND document_key=? AND version=?", (key, revision)).fetchone()[0]
         audit.record(conn, actor=actor, action="research.import", subject_type="series", subject_id=sid,
                      occurred_at=received.isoformat(), detail=dict(document_id=document_id, status="success",
-                     source_url=url, period_end=fact["period_end"], revision=revision, duplicate=duplicate))
+                     source_url=url, raw_sha256=digest, period_end=fact["period_end"], revision=revision, duplicate=duplicate))
     return dict(receipt, duplicate=duplicate, inserted=int(not duplicate))
 
 

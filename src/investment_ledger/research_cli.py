@@ -1,6 +1,7 @@
 """CLI adapter for research using an explicitly selected local database."""
 from contextlib import closing
 from pathlib import Path
+import json
 
 from .app.commands.research import import_release, record_failure
 from .app.ports import SystemClock
@@ -26,7 +27,13 @@ def register(sub):
     health = commands.add_parser("health")
     health.add_argument("--db", required=True)
     health.add_argument("--as-of", required=True)
-    for parser in (sources, imp, health):
+    report = commands.add_parser("report")
+    report.add_argument("industry", choices=("aluminum",))
+    report.add_argument("--db", required=True)
+    report.add_argument("--as-of", required=True)
+    report.add_argument("--format", choices=("json", "markdown"), default="json")
+    report.add_argument("--scenario", type=Path, help="separate explicit aluminum assumptions JSON")
+    for parser in (sources, imp, health, report):
         parser.add_argument("--json", action="store_true", help="JSON output (default)")
 
 
@@ -68,4 +75,12 @@ def execute(args):
     with closing((connect if writable else connect_readonly)(args.db)) as conn:
         if args.research_command == "ingest":
             return ingest(conn, args, SystemClock())
+        if args.research_command == "report":
+            from .app.queries.industries import aluminum_report
+            scenario = json.loads(args.scenario.read_text()) if args.scenario else None
+            result = aluminum_report(conn, args.as_of, scenario)
+            if args.format == "markdown":
+                from .research_reports import markdown
+                return markdown(result, "电解铝研究")
+            return result
         return [source_health(conn, sid, args.as_of) for sid in SOURCES]
