@@ -126,21 +126,25 @@ def check_interim(card):
 
 
 def parameters(raw, product_names):
+    return scenario_parameters(raw, product_names, STEPS)
+
+
+def scenario_parameters(raw, product_names, steps, product_fields=("growth", "margin")):
     if (
         not isinstance(raw, dict)
-        or set(raw) != {"products", *STEPS}
+        or set(raw) != {"products", *steps}
         or not isinstance(raw["products"], dict)
         or set(raw["products"]) != set(product_names)
     ):
         raise ValueError("scenario must cover all and only the reported products and required drivers")
-    p = {k: number(raw[k], signed=True) for k in STEPS}
-    p["products"] = {k: amounts(v, ("growth", "margin"), signed=True) for k, v in raw["products"].items()}
+    p = {k: number(raw[k], signed=True) for k in steps}
+    p["products"] = {k: amounts(v, product_fields, signed=True) for k, v in raw["products"].items()}
     for v in p["products"].values():
         if v["growth"] <= -1 or not -1 <= v["margin"] <= 1:
             raise ValueError("invalid growth or margin")
     if not (0 <= p["terminal_growth"] < min(p["wacc"], p["terminal_roic"])):
         raise ValueError("terminal growth must be below WACC and ROIC")
-    for k in STEPS:
+    for k in steps:
         if k == "other_operating_rate":
             continue
         if p[k] < 0 or (k not in ("nci_multiple",) and p[k] > 1):
@@ -266,15 +270,6 @@ def project(products, card, p):
             )
         )
         buffer, b = next_buffer, end
-    growth = p["terminal_growth"]
-    nopat = (ebit - operating_tax) * (1 + growth)
-    terminal_fcff = nopat * (1 - growth / p["terminal_roic"])
-    if terminal_fcff <= 0:
-        raise ValueError("terminal cash flow requires a sustainable profitable steady state")
-    terminal_pv = terminal_fcff / (p["wacc"] - growth) / (1 + p["wacc"]) ** discounted_years
-    ev = explicit + terminal_pv
-    if ev <= 0:
-        raise ValueError("nonpositive enterprise value requires a distress valuation")
     bridge = dict(
         excess_cash=initial["cash"] - opening_buffer,
         term_deposits=initial["term_deposits"],
@@ -283,6 +278,19 @@ def project(products, card, p):
         leases=-initial["leases"],
         nci=-initial["nci"] * p["nci_multiple"],
     )
+    return discounted_value(years, explicit, discounted_years, ebit - operating_tax, bridge, shares, p)
+
+
+def discounted_value(years, explicit, discounted_years, operating_profit_after_tax, bridge, shares, p):
+    growth = p["terminal_growth"]
+    nopat = operating_profit_after_tax * (1 + growth)
+    terminal_fcff = nopat * (1 - growth / p["terminal_roic"])
+    if terminal_fcff <= 0:
+        raise ValueError("terminal cash flow requires a sustainable profitable steady state")
+    terminal_pv = terminal_fcff / (p["wacc"] - growth) / (1 + p["wacc"]) ** discounted_years
+    ev = explicit + terminal_pv
+    if ev <= 0:
+        raise ValueError("nonpositive enterprise value requires a distress valuation")
     equity = ev + sum(bridge.values())
     # Stress the transition into perpetuity by carrying the final explicit cash conversion forward.
     continuation_fcff = years[-1]["fcff"] * (1 + growth)
@@ -306,9 +314,14 @@ def project(products, card, p):
 
 
 def sensitivities(products, card, base, unit_value):
+    return factor_sweep(products, card, base, unit_value, STEPS, parameters, project)
+
+
+def factor_sweep(products, card, base, unit_value, steps, validate, forecast, product_steps=None):
     result = []
-    factors = [(k, None, D(v)) for k, v in STEPS.items()]
-    factors += [(driver, k, D(".01")) for k in products for driver in ("growth", "margin")]
+    factors = [(k, None, D(v)) for k, v in steps.items()]
+    product_steps = product_steps or {"growth": ".01", "margin": ".01"}
+    factors += [(driver, k, D(step)) for k in products for driver, step in product_steps.items()]
     for driver, product, step in factors:
         moves, excluded = {}, {}
         for direction, sign in (("down", -1), ("up", 1)):
@@ -318,7 +331,7 @@ def sensitivities(products, card, base, unit_value):
             try:
                 raw = json.loads(json.dumps(params, default=str))
                 moves[direction] = (
-                    project(products, card, parameters(raw, products))["cny_per_share"] - unit_value
+                    forecast(products, card, validate(raw, products))["cny_per_share"] - unit_value
                 )
             except ValueError as exc:
                 moves[direction] = None
@@ -340,6 +353,11 @@ def sensitivities(products, card, base, unit_value):
 def valuation_report(conn, symbol, as_of, inputs):
     cutoff = _as_of(as_of).isoformat()
     path = strategy("consumer", "dairy", symbol, as_of=cutoff)
+    if path["target"].get("valuation_model") == "integrated-dairy-fcff-v1":
+        from .integrated_dairy import integrated_report
+
+        return integrated_report(conn, symbol, cutoff, inputs, path)
+
     if (
         not isinstance(inputs, dict)
         or path["target"].get("valuation_model") != MODEL

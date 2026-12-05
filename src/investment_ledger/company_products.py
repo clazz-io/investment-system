@@ -14,7 +14,7 @@ from .macro_models import canonical_observation_hash
 FIELDS = ("revenue", "cost", "gross_profit")
 DRIVERS = {"revenue": ("volume", "price", "mix"), "cost": ("volume", "materials_and_mix")}
 MARKET_METRICS = {"own_share_pct", "peer_share_pct", "market_retail_cny", "births_10k"}
-KINDS = ("company_accounts", "company_market", "valuation_interim")
+KINDS = ("company_accounts", "company_market", "valuation_interim", "valuation_quarter", "product_ytd")
 
 
 def required_text(obj, field):
@@ -63,12 +63,18 @@ def check_company_card(card, raw, now):
     else:
         raise ValueError("unsupported official source or original format")
     period = date.fromisoformat(required_text(card, "period_end"))
+    endpoints = {"valuation_interim": (6, 30), "valuation_quarter": (9, 30), "product_ytd": (9, 30)}
     if (
         period.isoformat() != card["period_end"]
-        or (period.month, period.day) != ((6, 30) if card["kind"] == "valuation_interim" else (12, 31))
+        or (period.month, period.day) != endpoints.get(card["kind"], (12, 31))
         or not period <= published <= now.date()
     ):
         raise ValueError("unexpected or unpublished statement period")
+    if card["kind"] in ("valuation_quarter", "product_ytd"):
+        from .integrated_dairy import check_filing
+
+        check_filing(card)
+        return stable_id(card["kind"], symbol, period.isoformat())
     if card["kind"] == "valuation_interim":
         from .valuation import check_interim
 
