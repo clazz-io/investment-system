@@ -57,6 +57,11 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="ledger")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    snapshot = sub.add_parser("export-wealth", help="Export a signed household snapshot from verified holdings")
+    for name in ("db","account","alias","as-of","signing-key","out"):
+        snapshot.add_argument("--"+name,required=True)
+    snapshot.add_argument("--revision",type=int,default=1)
+
     init = sub.add_parser("init")
     init.add_argument("--db", required=True)
 
@@ -621,6 +626,10 @@ def _timestamp(value: object) -> datetime | None:
 
 
 def _execute(args: argparse.Namespace) -> None:
+    if args.command=="export-wealth":
+        from .household_export import export
+        export(args)
+        return
     if args.command == "init":
         conn = connect(args.db)
         try:

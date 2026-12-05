@@ -335,6 +335,14 @@ def import_holdings_bytes(
                     str(reconciliation_tolerance),
                 ),
             )
+            if summary is not None and ("currency" in summary or "valuation_at" in summary):
+                from .app.audit import record
+                from .app.ports import Actor
+                metadata={k:summary.get(k) for k in ("currency","valuation_at")}
+                if any(v is not None and not isinstance(v,str) for v in metadata.values()):
+                    raise ValueError("invalid valuation metadata")
+                record(conn,actor=Actor("holdings-import"),action="holdings_valuation",subject_type="import_batch",
+                       subject_id=batch_id, occurred_at=_utc_now(), detail=metadata)
             for holding in holdings:
                 conn.execute(
                     "INSERT INTO instruments(symbol, exchange, name, asset_type) VALUES(?, ?, ?, 'equity') "
