@@ -7,6 +7,7 @@ import json
 
 from ...config_paths import CONFIG_DIR
 
+from ...research_strategy import INDUSTRIES, edition_at, matches_company, strategy
 from ...aluminum import margin
 from ...industry_profiles import load_industry_profiles, resolve_industry_profile
 from ...macro_data import _as_of
@@ -49,16 +50,11 @@ def industry_base(conn, industry, series, as_of):
     states = {sid: source_health(conn, sid, as_of) for sid in series}
     for health in states.values():
         health["change"] = differences(health)
-    profile = resolve_industry_profile(load_industry_profiles(), industry, None)
+    profile = resolve_industry_profile(load_industry_profiles(), INDUSTRIES[industry]["profile"], None)
     periods = [s["latest_period"] for s in states.values() if s["latest_period"]]
     cutoff = _as_of(as_of)
     references = json.loads((CONFIG_DIR / "research-companies-v1.json").read_text(encoding="utf-8"))
-    references = [
-        r
-        for r in references
-        if r["industry"] == ("aluminum" if industry == "有色" else "grid")
-        and _as_of(r["known_at"]) <= cutoff
-    ]
+    references = [r for r in references if r["industry"] == industry and _as_of(r["known_at"]) <= cutoff]
     return dict(
         company_disclosures=references,
         as_of=cutoff.isoformat(),
@@ -71,7 +67,7 @@ def industry_base(conn, industry, series, as_of):
 
 def aluminum_report(conn, as_of, scenario=None):
     report = industry_base(
-        conn, "有色", ("CN_NBS_AL_A00", "CN_SHFE_AL_STOCK", "CN_JYG_ALUMINA_BULLETIN"), as_of
+        conn, "aluminum", ("CN_NBS_AL_A00", "CN_SHFE_AL_STOCK", "CN_JYG_ALUMINA_BULLETIN"), as_of
     )
     report.update(
         model_version="aluminum-research-v1",
@@ -126,14 +122,12 @@ def aluminum_report(conn, as_of, scenario=None):
     return finish_report(report, "aluminum")
 
 
-def grid_report(conn, as_of):
-    from ...grid import quality, lot_summary
-
-    report = industry_base(conn, "电网设备", ("CN_NEA_GRID_YTD", "CN_WITS_HS850421_EXPORT"), as_of)
+def filing_history(conn, industry, cutoff):
+    kind = INDUSTRIES[industry]["filing_kind"]
     rows = conn.execute(
         "SELECT document_key, version, content_markdown, created_at, content_sha256 "
-        "FROM documents WHERE kind='grid_filing' AND created_at<=? ORDER BY document_key, version",
-        (report["as_of"],),
+        "FROM documents WHERE kind=? AND created_at<=? ORDER BY document_key, version",
+        (kind, cutoff),
     )
     latest = {}
     for row in rows:
@@ -144,7 +138,21 @@ def grid_report(conn, as_of):
             inputs_hash=row["content_sha256"],
         )
         latest[row["document_key"]] = card
-    cards = sorted(latest.values(), key=lambda c: (c["period_end"], c["symbol"], c["kind"]))
+    edition = edition_at(cutoff)
+    cards = [
+        card
+        for card in latest.values()
+        if card.get("industry", "grid") == industry
+        and (not edition or matches_company(industry, card["symbol"], edition["industries"]))
+    ]
+    return sorted(cards, key=lambda c: (c["period_end"], c["symbol"], c["kind"]))
+
+
+def grid_report(conn, as_of):
+    from ...grid import quality, lot_summary
+
+    report = industry_base(conn, "grid", ("CN_NEA_GRID_YTD", "CN_WITS_HS850421_EXPORT"), as_of)
+    cards = filing_history(conn, "grid", report["as_of"])
     verified = [c for c in cards if c["verification_status"] == "verified"]
     for card in verified:
         if card["kind"] == "financial":
@@ -182,7 +190,7 @@ def grid_report(conn, as_of):
     return finish_report(report, "grid")
 
 
-def finish_report(report, industry):
+def finish_report(report, industry, *, segment_id=None, target_symbol=None):
     # Re-fetch attempts do not change the economic inputs or a frozen card.
     inputs = {
         "as_of": report["as_of"],
@@ -199,6 +207,18 @@ def finish_report(report, industry):
             for sid, health in report["series"].items()
         },
     }
+    edition = edition_at(report["as_of"])
+    if edition and industry in edition["industries"]:
+        paths = []
+        for segment, sub in edition["industries"][industry]["segments"].items():
+            if segment_id and segment != segment_id:
+                continue
+            for symbol in sub["targets"]:
+                if target_symbol and symbol != target_symbol:
+                    continue
+                paths.append(strategy(industry, segment, symbol, as_of=report["as_of"]))
+        report["strategies"] = paths
+        inputs["strategy_hashes"] = [p["rules_hash"] for p in paths]
     report["inputs_hash"] = canonical_observation_hash(inputs)
     report["evidence_card"] = {
         "as_of_date": report["as_of"][:10],
@@ -216,3 +236,57 @@ def finish_report(report, industry):
         },
     }
     return report
+
+
+def consumer_report(conn, as_of, *, segment=None, symbol=None):
+    from ...consumer import annual_comparisons
+
+    report = industry_base(conn, "consumer", (), as_of)
+    if segment or symbol:
+        strategy("consumer", segment, symbol, as_of=as_of)
+    cards = [
+        c
+        for c in filing_history(conn, "consumer", report["as_of"])
+        if (not segment or c["segment"] == segment) and (not symbol or c["symbol"] == symbol)
+    ]
+    report["company_disclosures"] = [
+        r
+        for r in report["company_disclosures"]
+        if (not segment or r.get("segment") == segment) and (not symbol or r["symbol"] == symbol)
+    ]
+    verified = [c for c in cards if c["verification_status"] == "verified"]
+    comparisons = annual_comparisons(verified)
+    facts = {}
+    latest = {}
+    for row in comparisons:
+        latest[row["symbol"], row["product"], row["metric"]] = row
+    for (company, product, _), row in latest.items():
+        change = f"同比 {row['percent']}%" if row["percent"] is not None else "同比不可计算"
+        facts[f"{company} {product} · {row['name']}"] = (
+            f"{row['period']}，{row['current'] or '缺失'} {row['unit']}，{change}。"
+        )
+    for company, product in sorted({(k[0], k[1]) for k in latest}):
+        differences = [
+            latest[company, product, metric]["difference"]
+            for metric in ("product_output_t", "product_sales_t", "product_stock_t")
+        ]
+        if all(d is not None and Decimal(d) < 0 for d in differences):
+            facts[f"{company} {product} · 需求假设复核"] = (
+                "产量、销量和厂内库存均同比减少，去库与减产同时出现。需用零售销量与渠道库存验证需求。"
+            )
+    facts["终端需求"] = "公司销量覆盖对渠道和直营客户的销售，缺终端零售量与渠道库存，无法验证消费者购买变化。"
+    facts["现金口径"] = "经营活动现金流量净额覆盖合并集团，无法单独归因于某一产品。"
+    report.update(
+        model_version="consumer-research-v1",
+        status="incomplete",
+        data_cutoff=max((c["period_end"] for c in verified), default=None),
+        filings=cards,
+        annual_comparisons=comparisons,
+        evidence=facts,
+        missing=["同口径终端零售销量", "经销商及零售商期末库存", "产品级经营现金流"],
+        company_review={},
+    )
+    return finish_report(report, "consumer", segment_id=segment, target_symbol=symbol)
+
+
+REPORTS = {"aluminum": aluminum_report, "grid": grid_report, "consumer": consumer_report}

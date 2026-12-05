@@ -52,5 +52,15 @@
     "known_at": "2026-12-05T05:08:32.530837+00:00",
     "scope": "工业配套电源包含电能质量业务，新能源电能变换设备另列。",
     "source": "https://static.cninfo.com.cn/finalpage/2026-08-11/1225466306.PDF#page=13"
+  },
+  {
+    "symbol": "600887.SH",
+    "name": "伊利股份",
+    "industry": "consumer",
+    "segment": "dairy",
+    "period": "2025年报",
+    "known_at": "2026-12-05T05:25:14.589966+00:00",
+    "scope": "液体乳按实物产销存、产品收入核对；现金流按集团合并口径。",
+    "source": "https://static.cninfo.com.cn/finalpage/2026-04-30/1225259562.PDF#page=22"
   }
 ]

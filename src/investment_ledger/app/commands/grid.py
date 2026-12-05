@@ -4,6 +4,7 @@ from datetime import date, timezone
 import json
 
 from ...grid import filing_key
+from ...research_strategy import INDUSTRIES, matches_company
 from ...ids import sha256_bytes, stable_id
 from .. import audit
 from ..ports import Actor
@@ -11,7 +12,23 @@ from ..uow import write_unit
 
 
 def register_filing(conn, clock, card, raw, revision, reviewed):
-    key = filing_key(card)
+    if not isinstance(card, dict):
+        raise ValueError("expected a filing object")
+    # Existing cards without a tag use the original grid filing contract.
+    industry = card.get("industry", "grid")
+    spec = INDUSTRIES.get(industry) if isinstance(industry, str) else None
+    if spec is None or not spec.get("filing_kind"):
+        raise ValueError("unsupported filing industry")
+    symbol = card.get("symbol")
+    if not matches_company(industry, symbol, INDUSTRIES):
+        raise ValueError("company outside selected industry")
+    if industry == "consumer":
+        segment_id = card.get("segment")
+        segment = spec["segments"].get(segment_id) if isinstance(segment_id, str) else None
+        target = (segment or {}).get("targets", {}).get(symbol)
+        if target is None or card.get("product") != target["product"]:
+            raise ValueError("company or product outside selected segment")
+    key = filing_key(card, consumer=industry == "consumer")
     source_date = date.fromisoformat(card["source_url"].split("/")[-2])
     now = clock.now().astimezone(timezone.utc)
     if not date.fromisoformat(card["period_end"]) <= source_date <= now.date():
@@ -26,9 +43,9 @@ def register_filing(conn, clock, card, raw, revision, reviewed):
     actor = Actor("research-filing")
     with write_unit(conn):
         rows = conn.execute(
-            "SELECT version, content_sha256 FROM documents WHERE kind='grid_filing' "
+            "SELECT version, content_sha256 FROM documents WHERE kind=? "
             "AND document_key=? ORDER BY version DESC",
-            (key,),
+            (spec["filing_kind"], key),
         ).fetchall()
         existing = next((r for r in rows if r["version"] == revision), None)
         if existing and existing["content_sha256"] != digest:
@@ -39,9 +56,10 @@ def register_filing(conn, clock, card, raw, revision, reviewed):
             conn.execute(
                 "INSERT INTO documents(document_id,kind,document_key,version,content_markdown,"
                 "content_sha256,created_at,created_by,subject_type,subject_id) "
-                "VALUES(?,'grid_filing',?,?,?,?,?,?,'company',?)",
+                "VALUES(?,?,?,?,?,?,?,?,'company',?)",
                 (
-                    stable_id("grid", key, revision, digest),
+                    stable_id(industry, key, revision, digest),
+                    spec["filing_kind"],
                     key,
                     revision,
                     body,

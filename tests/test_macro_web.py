@@ -65,7 +65,8 @@ class MacroWebTests(unittest.TestCase):
 
     def test_research_views_are_authenticated_and_read_only(self):
         routes = ("/api/v1/research/data-health", "/api/v1/research/industries/aluminum",
-                  "/api/v1/research/industries/grid", "/research/aluminum", "/research/grid")
+                  "/api/v1/research/industries/grid", "/research/aluminum", "/research/grid",
+                  "/research/consumer", "/api/v1/research/industries/consumer")
         for route in routes:
             self.assertEqual(401, self.client.get(route).status_code)
         self.login()
@@ -75,6 +76,10 @@ class MacroWebTests(unittest.TestCase):
             self.assertEqual(200, response.status_code, response.text)
             self.assertNotIn("account_id", response.text)
             self.assertEqual(405, self.client.post(route).status_code)
+        consumer = self.client.get("/research/consumer", params={"as_of": "2027-01-01"})
+        self.assertIn("乳制品", consumer.text)
+        self.assertIn("伊利股份", consumer.text)
+        self.assertNotIn("海兴电力", consumer.text)
         self.assertEqual(404, self.client.get("/research/other").status_code)
         self.assertEqual(before, sqlite_count(self.db, "audit_log"))
 

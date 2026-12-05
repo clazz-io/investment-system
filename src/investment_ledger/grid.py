@@ -22,9 +22,10 @@ def number(value, signed=False):
     return result
 
 
-def filing_key(card):
-    if not isinstance(card, dict) or card.get("kind") not in ("financial", "procurement"):
-        raise ValueError("expected a financial or procurement card")
+def filing_key(card, *, consumer=False):
+    kinds = ("consumer_operations",) if consumer else ("financial", "procurement")
+    if not isinstance(card, dict) or card.get("kind") not in kinds:
+        raise ValueError("unsupported filing kind for this industry")
     for field in ("symbol", "source_url", "locator", "period_end", "currency"):
         if not isinstance(card.get(field), str) or not card[field].strip():
             raise ValueError(f"missing {field}")
@@ -37,6 +38,10 @@ def filing_key(card):
         re.IGNORECASE,
     ):
         raise ValueError("expected official CNINFO disclosure URL")
+    if consumer:
+        from .consumer import operations_key
+
+        return operations_key(card)
     if card["kind"] == "procurement":
         fields = ("batch", "lot", "category", "awardee_scope", "stage")
         if any(not isinstance(card.get(k), str) or not card[k].strip() for k in fields):

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block title %}产业研究 · 投资账本{% endblock %}
 {% block content %}
-<nav aria-label="行业切换"><a href="/research/aluminum{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">电解铝</a> · <a href="/research/grid{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">电网设备</a></nav>
-<h1>{{ '电解铝' if industry == 'aluminum' else '电网设备' }}研究</h1>
+<nav aria-label="行业切换">{% for key, spec in industries.items() %}<a href="/research/{{ key }}{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">{{ spec.name }}</a>{% if not loop.last %} · {% endif %}{% endfor %}</nav>
+<h1>{{ industries[industry].name }}研究</h1>
 <p>查询截止 {{ report.as_of }} · 最新观测期 {{ report.data_cutoff or '缺失' }}</p>
 {% for sid, health in report.series.items() %}
 <section class="card">
@@ -14,6 +14,11 @@
   <td><a href="{{ row.source_url }}">引自{{ definitions[sid].source }}网站</a> · {{ row.verification_status }}</td></tr>{% endfor %}</tbody></table>
   {% else %}<p>尚无可见观测。</p>{% endif %}
 </section>
+{% endfor %}
+{% for path in report.get('strategies', []) %}
+<section class="card"><h2>{{ path.name }} v{{ path.version }} → {{ path.segment.name }} v{{ path.segment.version }} → {{ path.target.name }} v{{ path.target.version }}</h2>
+<p>{{ path.question }} {{ path.tracking|join("、") }}。{{ path.review_rule }} {{ path.segment.hypothesis }}</p><p>复核条件：{{ path.segment.challenge }}</p>
+<ul>{% for metric, basis, frequency, source in path.segment.indicators %}<li>{{ metric }} · {{ basis }} · {{ frequency }} · {{ source }}</li>{% endfor %}</ul></section>
 {% endfor %}
 <section class="card"><h2>经营证据</h2><dl>{% for key, item in report.evidence.items() %}<dt>{{ key }}</dt><dd>{{ item }}</dd>{% endfor %}</dl>
 {% if industry == 'aluminum' %}<p>实际吨铝利润代理：必要成本口径待核。</p>{% endif %}

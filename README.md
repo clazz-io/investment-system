@@ -5,7 +5,9 @@
 
 ## 基本面研究
 
-在独立 SQLite 研究库中导入公开资料，用 `ledger research report aluminum` 或 `ledger research report grid` 查看历史时点的行业报告。只读 Web 控制台的「产业研究」使用同一读模型。数据导入、出处、复现命令与覆盖边界见[里程碑验收记录](docs/research-verification.md)。
+先查看行业框架，再选择细分板块，最后确定跟踪公司。用 `ledger research strategy consumer` 查看行业问题，追加 `--segment dairy` 查看乳业假设、指标和复核条件，再追加 `--symbol 600887.SH` 查看伊利股份的取数边界。可用 `--as-of` 选择当时有效的规则。规则属于研究计划，指标频率表示期望复核节奏，实际数据期以报告为准。
+
+在独立研究库中用 `ledger research filing --db DB --card CARD.json --original ANNUAL.pdf --reviewed` 登记已核对的年报原文。用 `ledger research report consumer --segment dairy --symbol 600887.SH --db DB --as-of YYYY-MM-DD --format markdown` 复算。CLI 与只读 Web 使用同一份行业清单。电解铝和电网设备的原有研究命令仍可使用。[三级研究流程](docs/industry-research-workflow.md) · [版本化规则](config/research-strategies-v1.json) · [里程碑验收记录](docs/research-verification.md)
 
 ## 快速开始
 

@@ -8,13 +8,15 @@ def markdown(report, title):
     lines = [
         f"# {title}",
         "",
-        f"查询截止 {report['as_of']}。最新观测期 {report['data_cutoff'] or '缺失'}。 各序列截止日见下表。",
+        f"查询截止 {report['as_of']}。最新观测期 {report['data_cutoff'] or '缺失'}。",
         "",
         "## 公开数据与变化",
         "",
         "| 指标 | 数据期 | 数值 | 上期差额 | 同比差额 | 健康状态 |",
         "|---|---|---:|---:|---:|---|",
     ]
+    if not report["series"]:
+        lines = lines[:3]
     definitions = load_research_registry().definitions
     for sid, health in report["series"].items():
         latest = health["latest"] or {}
@@ -37,6 +39,30 @@ def markdown(report, title):
             )
         if not health["history"]:
             lines.append("未取得可用观测。")
+    for path in report.get("strategies", []):
+        sub = path["segment"]
+        target = path["target"]
+        lines.extend(
+            [
+                "",
+                f"### {path['name']} v{path['version']} → {sub['name']} v{sub['version']} → "
+                f"{target['name']}（{target['symbol']}）v{target['version']}",
+                "",
+                path["question"],
+                "行业长期跟踪：" + "、".join(path["tracking"]),
+                path["review_rule"],
+                "",
+                sub["hypothesis"],
+                "",
+                "复核条件：" + sub["challenge"],
+                "",
+                "标的口径：" + target["scope"],
+                "",
+            ]
+        )
+        for indicator, basis, frequency, source in sub["indicators"]:
+            lines.append(f"- {indicator} · {basis} · {frequency} · {source}")
+        lines.append(f"- 规则指纹：{path['rules_hash']}")
     lines.extend(["", "## 经营证据与复核", ""])
     for subject, evidence in report["evidence"].items():
         lines.append(f"- **{subject}**　{evidence}")
@@ -62,7 +88,7 @@ def markdown(report, title):
                 f"{card['batch']}，{card['category']}，{card['lot']}。阶段 {card['stage']}，"
                 f"金额 {card.get('amount') or '未披露'} 元。主体口径：{card['awardee_scope']}。"
             )
-        else:
+        elif card["kind"] == "financial":
             names = {
                 "revenue": "营业收入",
                 "cost_of_sales": "营业成本",
@@ -76,6 +102,23 @@ def markdown(report, title):
             quality = card.get("quality", {})
             if "gross_margin_pp" in quality.get("change", {}):
                 lines.append(f"- 同口径毛利率变动 {quality['change']['gross_margin_pp']} 个百分点。")
+    comparisons = report.get("annual_comparisons", [])
+    if comparisons:
+        lines.extend(
+            [
+                "",
+                "## 同口径年度比较",
+                "",
+                "| 公司 / 产品 | 年度 | 指标 | 当年 | 上年 | 单位 | 同比 |",
+                "|---|---|---|---:|---:|---|---:|",
+            ]
+        )
+        for row in comparisons:
+            pct = "缺基数" if row["percent"] is None else row["percent"] + "%"
+            lines.append(
+                f"| {row['symbol']} / {row['product']} | {row['period'][:4]} | {row['name']} | "
+                f"{row['current'] or '缺失'} | {row['comparable'] or '缺失'} | {row['unit']} | {pct} |"
+            )
     for item in report["company_disclosures"]:
         lines.append(
             f"- **{item['name']}**　{item['period']} 披露：{item['scope']} [公司公告]({item['source']})"

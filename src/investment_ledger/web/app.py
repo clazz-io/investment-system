@@ -409,14 +409,14 @@ def create_app(
         with closing(pool.connect()) as conn:
             return [source_health(conn, sid, cutoff) for sid in SOURCES]
 
-    def read_industry(industry: str, as_of: str | None):
-        from ..app.queries.industries import aluminum_report, grid_report
+    from ..app.queries.industries import REPORTS
+    from ..research_strategy import INDUSTRIES
 
-        reports = {"aluminum": aluminum_report, "grid": grid_report}
-        if industry not in reports:
+    def read_industry(industry: str, as_of: str | None):
+        if industry not in INDUSTRIES:
             raise AppError("not_found", "unknown research industry", http_status=404)
         with closing(pool.connect()) as conn:
-            return reports[industry](conn, as_of or clock.now().isoformat())
+            return REPORTS[industry](conn, as_of or clock.now().isoformat())
 
     @app.get("/api/v1/research/industries/{industry}", dependencies=[RequireSession])
     def industry_api(industry: str, as_of: str | None = None):
@@ -427,7 +427,7 @@ def create_app(
         from ..macro_models import load_research_registry
 
         return _render(request, "research.html", {"report": read_industry(industry, as_of),
-                       "industry": industry, "definitions": load_research_registry().definitions})
+                       "industry": industry, "industries": INDUSTRIES, "definitions": load_research_registry().definitions})
 
     @app.get("/api/v1/macro/series", dependencies=[RequireSession])
     def api_macro_series() -> dict[str, object]:

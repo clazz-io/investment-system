@@ -8,6 +8,8 @@ import tempfile
 
 from .app.commands.research import import_release, record_failure
 from .app.ports import SystemClock
+from .research_strategy import INDUSTRIES, strategy
+from .app.queries.industries import REPORTS
 from .app.queries.research import catalog, source_health
 from .app.uow import connect_readonly
 from .db import connect
@@ -17,6 +19,11 @@ from .research_sources import MAX_BYTES, SOURCES, fetch, validate_url
 
 def register(sub):
     commands = sub.add_parser("research").add_subparsers(dest="research_command", required=True)
+    plan = commands.add_parser("strategy", help="inspect sector, segment and company research rules")
+    plan.add_argument("industry", choices=INDUSTRIES)
+    plan.add_argument("--segment")
+    plan.add_argument("--symbol")
+    plan.add_argument("--as-of", help="select rules effective by this timestamp")
     sources = commands.add_parser("sources")
     imp = commands.add_parser("ingest")
     imp.add_argument("--db", required=True)
@@ -37,7 +44,9 @@ def register(sub):
     health.add_argument("--db", required=True)
     health.add_argument("--as-of", required=True)
     report = commands.add_parser("report")
-    report.add_argument("industry", choices=("aluminum", "grid"))
+    report.add_argument("industry", choices=INDUSTRIES)
+    report.add_argument("--segment", help="consumer segment for a scoped case report")
+    report.add_argument("--symbol", help="covered company within the selected segment")
     report.add_argument("--db", required=True)
     report.add_argument("--as-of", required=True)
     report.add_argument("--format", choices=("json", "markdown"), default="json")
@@ -48,7 +57,7 @@ def register(sub):
     filing.add_argument("--original", type=Path, required=True)
     filing.add_argument("--revision", type=int, default=0)
     filing.add_argument("--reviewed", action="store_true")
-    for parser in (sources, imp, health, report, filing):
+    for parser in (plan, sources, imp, health, report, filing):
         parser.add_argument("--json", action="store_true", help="JSON output (default)")
 
 
@@ -107,6 +116,8 @@ def ingest(conn, args, clock):
 
 
 def execute(args):
+    if args.research_command == "strategy":
+        return strategy(args.industry, args.segment, args.symbol, as_of=args.as_of)
     if args.research_command == "sources":
         return catalog()
     if not Path(args.db).is_file():
@@ -123,19 +134,18 @@ def execute(args):
                 conn, SystemClock(), card, args.original.read_bytes(), args.revision, args.reviewed
             )
         if args.research_command == "report":
-            from .app.queries.industries import aluminum_report, grid_report
-
-            scenario = json.loads(args.scenario.read_text()) if args.scenario else None
-            if args.industry == "grid" and scenario is not None:
+            spec = INDUSTRIES[args.industry]
+            if args.scenario and not spec.get("scenario"):
                 raise ValueError("margin scenarios apply to aluminum only")
-            result = (
-                grid_report(conn, args.as_of)
-                if args.industry == "grid"
-                else aluminum_report(conn, args.as_of, scenario)
-            )
+            options = {"scenario": json.loads(args.scenario.read_text())} if args.scenario else {}
+            if args.segment or args.symbol:
+                if args.industry != "consumer":
+                    raise ValueError("company-scoped reports currently support the consumer case")
+                options.update(segment=args.segment, symbol=args.symbol)
+            result = REPORTS[args.industry](conn, args.as_of, **options)
             if args.format == "markdown":
                 from .research_reports import markdown
 
-                return markdown(result, "电解铝研究" if args.industry == "aluminum" else "电网设备研究")
+                return markdown(result, spec["name"] + "研究")
             return result
         return [source_health(conn, sid, args.as_of) for sid in SOURCES]
