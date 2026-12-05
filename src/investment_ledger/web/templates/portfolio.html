@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}组合 · 投资账本{% endblock %}
+{% block content %}
+<h1>组合 <code>{{ account_ref }}</code></h1>
+{% if risk %}
+<section class="card">
+  <h2>风险快照</h2>
+  <dl class="metrics">
+    <div><dt>状态</dt><dd>{{ risk.status }}</dd></div>
+    <div><dt>净值</dt><dd class="num">{{ risk.net_asset or '—' }}</dd></div>
+    <div><dt>现金/净值</dt><dd class="num">{{ risk.cash_ratio or '—' }}</dd></div>
+    <div><dt>股票/净值</dt><dd class="num">{{ risk.stock_to_nav or '—' }}</dd></div>
+    <div><dt>执行可用</dt><dd>{{ '是' if risk.reliable_for_execution else '否' }}</dd></div>
+  </dl>
+  {% if risk.reason_codes %}<p class="muted small">原因码：{{ risk.reason_codes | join(', ') }}</p>{% endif %}
+</section>
+{% else %}
+<section class="card"><p class="unknown">风险状态未知 — 缺少已核实快照或规则版本。</p></section>
+{% endif %}
+
+<section class="card">
+  <h2>持仓（快照 {{ snapshot_date or '—' }}）</h2>
+  {% if positions %}
+  <table class="table">
+    <thead><tr>
+      <th scope="col">代码</th><th scope="col">名称</th><th scope="col" class="num">数量</th>
+      <th scope="col" class="num">成本</th><th scope="col" class="num">现价</th>
+      <th scope="col" class="num">市值</th><th scope="col">行情</th><th scope="col">分类</th>
+    </tr></thead>
+    <tbody>
+    {% for row in positions %}
+      <tr>
+        <td>{{ row.symbol }}</td><td>{{ row.name }}</td>
+        <td class="num">{{ row.quantity }}</td>
+        <td class="num">{{ row.average_cost or '—' }}</td>
+        <td class="num">{{ row.market_price or '—' }}</td>
+        <td class="num">{{ row.market_value or '—' }}</td>
+        <td>{{ row.price_status }}</td>
+        <td>{{ row.classification_status }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">无持仓数据。</p>{% endif %}
+</section>
+{% endblock %}

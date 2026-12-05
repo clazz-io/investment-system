@@ -8,10 +8,10 @@ from datetime import date
 from pathlib import Path
 from typing import Mapping
 
+from .config_paths import CONFIG_DIR
 
-DEFAULT_PROFILE_PATH = (
-    Path(__file__).resolve().parents[2] / "config" / "industry-profiles-v1.json"
-)
+
+DEFAULT_PROFILE_PATH = CONFIG_DIR / "industry-profiles-v1.json"
 STOCK_TYPES = (
     "value",
     "stable_growth",

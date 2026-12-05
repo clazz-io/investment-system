@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}今日 · 投资账本{% endblock %}
+{% block content %}
+{% set health = dashboard.health %}
+<section class="healthbar status-{{ health.status }}" aria-label="数据健康">
+  <span class="status-icon" aria-hidden="true">{% if health.status == 'green' %}●{% elif health.status == 'yellow' %}▲{% elif health.status == 'red' %}■{% else %}?{% endif %}</span>
+  数据健康：<strong>{{ {'green': '绿', 'yellow': '黄', 'red': '红', 'unknown': '未知'}[health.status] }}</strong>
+  {% if health.blocking %}· {{ health.blocking | length }} 项阻断{% endif %}
+  {% if health.warnings %}· {{ health.warnings | length }} 项警告{% endif %}
+  <a href="/data">查看全部</a>
+</section>
+
+<div class="grid">
+  <section class="card" aria-label="账户权限">
+    <h2>账户权限</h2>
+    {% if dashboard.risk %}
+      <dl class="metrics">
+        <div><dt>风险状态</dt><dd>{{ dashboard.risk.status }}</dd></div>
+        <div><dt>净值</dt><dd class="num">{{ dashboard.risk.net_asset or '—' }}</dd></div>
+        <div><dt>现金/净值</dt><dd class="num">{{ dashboard.risk.cash_ratio or '—' }}</dd></div>
+        <div><dt>股票/净值</dt><dd class="num">{{ dashboard.risk.stock_to_nav or '—' }}</dd></div>
+      </dl>
+      <p>结论：<strong>{{ {'allowed': '可进攻', 'conditional': '有条件', 'blocked': '只允许降风险', 'unknown': '先补数据'}[dashboard.permissions.active_attack] }}</strong></p>
+      {% if dashboard.permissions.reasons %}
+      <ul class="muted small">
+        {% for reason in dashboard.permissions.reasons %}<li>{{ reason }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+    {% else %}
+      <p class="unknown">未知 — 没有可用的已核实快照，先补数据。</p>
+    {% endif %}
+  </section>
+
+  <section class="card" aria-label="今日待办">
+    <h2>今日待办</h2>
+    {% if dashboard.due %}
+    <ul class="due">
+      {% for item in dashboard.due %}
+      <li>
+        <span class="badge badge-{{ item.status }}">{{ {'missing': '缺失', 'ready': '已冻结', 'late': '迟到'}[item.status] }}</span>
+        {{ item.kind }} · 目标日 {{ item.as_of }} · 截止 {{ item.deadline }}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">无到期事项（或缺少交易日历）。</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card" aria-label="持仓">
+  <h2>持仓</h2>
+  {% if dashboard.positions %}
+  <table class="table">
+    <caption>截至快照 {{ dashboard.as_of }}</caption>
+    <thead><tr>
+      <th scope="col">代码</th><th scope="col">名称</th><th scope="col" class="num">数量</th>
+      <th scope="col" class="num">成本</th><th scope="col" class="num">现价</th>
+      <th scope="col" class="num">市值</th><th scope="col" class="num">权重</th><th scope="col">状态</th>
+    </tr></thead>
+    <tbody>
+    {% for row in dashboard.positions %}
+      <tr>
+        <td>{{ row.symbol }}</td><td>{{ row.name }}</td>
+        <td class="num">{{ row.quantity }}</td>
+        <td class="num">{{ row.average_cost or '—' }}</td>
+        <td class="num">{{ row.market_price or '—' }}</td>
+        <td class="num">{{ row.market_value or '—' }}</td>
+        <td class="num">{% if row.weight %}{{ row.weight }}{% else %}—{% endif %}</td>
+        <td>
+          {% if row.price_status == 'missing' %}<span class="badge badge-missing">缺行情</span>
+          {% elif row.price_status == 'stale' %}<span class="badge badge-warn">行情滞后 {{ row.price_date }}</span>
+          {% else %}<span class="badge badge-ok">行情 OK</span>{% endif %}
+          {% if row.classification_status != 'verified' %}<span class="badge badge-warn">分类{{ {'unverified': '未核实', 'missing': '缺失', 'expired': '过期'}[row.classification_status] }}</span>{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">没有可用快照或无持仓。</p>
+  {% endif %}
+</section>
+{% endblock %}

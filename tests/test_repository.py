@@ -15,6 +15,17 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RepositoryTests(unittest.TestCase):
+    def test_installed_default_registries_load_outside_checkout(self):
+        with tempfile.TemporaryDirectory() as cwd:
+            result = subprocess.run(
+                [sys.executable, '-c',
+                 'from investment_ledger.industry_profiles import load_industry_profiles\n'
+                 'from investment_ledger.macro_models import load_indicator_registry\n'
+                 'load_industry_profiles()\nload_indicator_registry()'],
+                cwd=cwd, capture_output=True, text=True,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+
     def run_script(self, name, *args, cwd=None):
         script = ROOT / 'scripts' / name
         self.assertTrue(script.is_file(), f'missing repository tool: {name}')

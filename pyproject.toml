@@ -10,9 +10,25 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
 
+[project.optional-dependencies]
+web = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "jinja2>=3.1,<4",
+  "itsdangerous>=2.2,<3",
+  "python-multipart>=0.0.9,<1",
+]
+dev = [
+  "httpx>=0.27,<1",
+]
+
 [project.scripts]
 ledger = "investment_ledger.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools.package-dir]
+investment_ledger = "src/investment_ledger"
+"investment_ledger.config" = "config"
 
+[tool.setuptools.package-data]
+"investment_ledger.config" = ["*.json"]
+"investment_ledger.web" = ["templates/*.html", "static/*.js", "static/*.css"]

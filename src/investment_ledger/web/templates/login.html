@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}登录 · 投资账本{% endblock %}
+{% block content %}
+<section class="card narrow">
+  <h1>登录</h1>
+  <p class="muted">使用启动时打印的一次性 bootstrap token（保存在数据库同目录的 web-token 文件中）。</p>
+  <form id="login-form">
+    <label for="token">Bootstrap token</label>
+    <input type="password" id="token" name="token" autocomplete="off" required>
+    <button type="submit">登录</button>
+    <p id="login-error" class="error" hidden></p>
+  </form>
+</section>
+<script src="/static/login.js"></script>
+{% endblock %}

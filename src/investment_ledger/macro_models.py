@@ -7,8 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from .config_paths import CONFIG_DIR
 
-DEFAULT_REGISTRY_PATH = Path(__file__).resolve().parents[2] / "config" / "macro-indicators-v1.json"
+
+DEFAULT_REGISTRY_PATH = CONFIG_DIR / "macro-indicators-v1.json"
 SUPPORTED_CATEGORIES = frozenset({
     "growth", "inflation", "liquidity", "credit", "policy", "commodity", "market", "flow",
 })

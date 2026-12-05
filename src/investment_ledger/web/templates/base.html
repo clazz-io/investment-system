@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}投资账本{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  {% if demo %}<div class="banner" role="banner">SYNTHETIC — 演示数据库，全部数据为合成数据</div>{% endif %}
+  <header class="topbar">
+    <nav aria-label="主导航">
+      <a class="brand" href="/">投资账本</a>
+      <a href="/">今日</a>
+      {% if account_ref is defined %}<a href="/portfolio/{{ account_ref }}">组合</a>{% endif %}
+      <a href="/sectors">板块</a>
+      <a href="/data">数据</a>
+    </nav>
+    <span class="muted">只读控制台{% if read_only %} · 只读模式{% endif %}</span>
+  </header>
+  <main>
+  {% block content %}{% endblock %}
+  </main>
+  <footer class="muted small">每个数字可追溯：来源 · 运行 ID · 内容哈希</footer>
+  <script src="/static/app.js"></script>
+</body>
+</html>

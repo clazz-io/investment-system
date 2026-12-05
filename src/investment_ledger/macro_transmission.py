@@ -4,15 +4,15 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
-from pathlib import Path
 from typing import Any, Mapping
 
 from .app.errors import AppError, macro_validation_failed
+from .config_paths import CONFIG_DIR
 from .ids import sha256_bytes, stable_id
 from .macro_data import series_as_of
 
 
-DEFAULT_TRANSMISSION_PATH = Path(__file__).resolve().parents[2] / "config" / "macro-transmission-v1.json"
+DEFAULT_TRANSMISSION_PATH = CONFIG_DIR / "macro-transmission-v1.json"
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}板块板 · 投资账本{% endblock %}
+{% block content %}
+<h1>板块板 <span class="muted">六状态 · 五维分数 · 判定依据 regime-triggers.md</span></h1>
+
+{% if states %}
+<section class="card">
+  <table class="table">
+    <caption>每个板块每日收盘只输出一个状态；缺失不显示为 0。</caption>
+    <thead><tr>
+      <th scope="col">板块</th><th scope="col">状态</th><th scope="col">连续收盘</th>
+      <th scope="col" class="num">相对强弱</th><th scope="col" class="num">宽度</th>
+      <th scope="col" class="num">龙头</th><th scope="col" class="num">资金成交</th>
+      <th scope="col" class="num">基本面</th><th scope="col" class="num">总分</th>
+      <th scope="col">缺失</th><th scope="col">数据日</th>
+    </tr></thead>
+    <tbody>
+    {% for row in states %}
+      <tr>
+        <td>{{ row.name }}<br><span class="muted small">{{ row.sector_id }}</span></td>
+        <td><strong>{{ row.state_label }}</strong><br><span class="muted small">{{ row.state }}</span></td>
+        <td class="num">{{ row.consecutive_closes }}</td>
+        <td class="num">{{ row.scores.relative_strength if row.scores.relative_strength is not none else '—' }}</td>
+        <td class="num">{{ row.scores.breadth if row.scores.breadth is not none else '—' }}</td>
+        <td class="num">{{ row.scores.leadership if row.scores.leadership is not none else '—' }}</td>
+        <td class="num">{{ row.scores.flows if row.scores.flows is not none else '—' }}</td>
+        <td class="num">{{ row.scores.fundamentals if row.scores.fundamentals is not none else '—' }}</td>
+        <td class="num">{{ row.total }}/10</td>
+        <td>
+          {% if row.missing %}{% for item in row.missing %}<span class="badge badge-warn">{{ item }}</span> {% endfor %}
+          {% else %}<span class="badge badge-ok">无</span>{% endif %}
+        </td>
+        <td>{{ row.as_of }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="muted small">默认权限随状态显示在证据卡中；反转确认不自动获得主线增强。资金成交为成交量代理口径（无 ETF 申赎数据时上限 1 分）。</p>
+</section>
+{% else %}
+<section class="card"><p class="unknown">尚无板块状态——先导入板块与成员，再运行 <code>ledger analyze-sectors --as-of …</code>。</p></section>
+{% endif %}
+
+{% if calls %}
+<section class="card">
+  <h2>判断登记（可证伪）</h2>
+  <table class="table">
+    <thead><tr>
+      <th scope="col">对象</th><th scope="col">主张</th><th scope="col">方向</th>
+      <th scope="col">周期</th><th scope="col">置信度</th><th scope="col">证伪条件</th>
+      <th scope="col">复核日</th><th scope="col">状态</th>
+    </tr></thead>
+    <tbody>
+    {% for call in calls %}
+      <tr>
+        <td>{{ call.subject_type }}/{{ call.subject_id or '—' }}</td>
+        <td>{{ call.claim }}</td><td>{{ call.direction }}</td><td>{{ call.horizon }}</td>
+        <td>{{ call.confidence }}</td><td>{{ call.invalidation }}</td>
+        <td>{{ call.review_at or '—' }}</td><td>{{ call.status }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

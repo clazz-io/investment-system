@@ -6,17 +6,17 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation, getcontext
-from pathlib import Path
 from typing import Mapping
 
 from .app.errors import AppError, from_exception, macro_validation_failed
+from .config_paths import CONFIG_DIR
 from .ids import sha256_bytes
 from .macro_data import series_as_of
 from .macro_models import Observation
 
 
 getcontext().prec = 40
-DEFAULT_RULES_PATH = Path(__file__).resolve().parents[2] / "config" / "macro-rules-v1.json"
+DEFAULT_RULES_PATH = CONFIG_DIR / "macro-rules-v1.json"
 
 
 @dataclass(frozen=True)

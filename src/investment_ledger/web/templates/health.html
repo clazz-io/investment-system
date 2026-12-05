@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}数据健康 · 投资账本{% endblock %}
+{% block content %}
+<h1>数据健康 <span class="muted">检查于 {{ health.checked_at }}</span></h1>
+<section class="card">
+  <h2>状态：<strong>{{ {'green': '绿', 'yellow': '黄', 'red': '红', 'unknown': '未知'}[health.status] }}</strong></h2>
+  <p class="muted">缺失是一等状态：未核实不会被显示为绿。</p>
+</section>
+
+{% set issues = (health.blocking or []) + (health.warnings or []) %}
+{% if issues %}
+<section class="card">
+  <h2>待处理项（{{ issues | length }}）</h2>
+  <table class="table">
+    <caption>阻断与警告</caption>
+    <thead><tr>
+      <th scope="col">级别</th><th scope="col">代码</th><th scope="col">对象</th>
+      <th scope="col">说明</th><th scope="col">影响</th><th scope="col">下一步</th>
+    </tr></thead>
+    <tbody>
+    {% for issue in issues %}
+      <tr>
+        <td>{% if issue.severity == 'blocking' %}<span class="badge badge-missing">阻断</span>{% else %}<span class="badge badge-warn">警告</span>{% endif %}</td>
+        <td><code>{{ issue.code }}</code></td>
+        <td>{{ issue.subject_type }}/{{ issue.subject_id }}</td>
+        <td>{{ issue.detail }}</td>
+        <td>{{ issue.affects | join(', ') }}</td>
+        <td>{{ issue.remediation }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% else %}
+<section class="card"><p>没有待处理项。</p></section>
+{% endif %}
+{% endblock %}
