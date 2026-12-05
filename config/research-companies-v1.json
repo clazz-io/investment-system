@@ -16,5 +16,41 @@
     "known_at": "2026-12-05T05:04:39.163498+00:00",
     "scope": "铝与煤炭分业；新疆基地配套燃煤机组和阳极生产线，分基地核算能源及原料。",
     "source": "https://static.cninfo.com.cn/finalpage/2026-07-28/1225442512.PDF#page=13"
+  },
+  {
+    "symbol": "601567.SH",
+    "name": "三星电气",
+    "industry": "grid",
+    "period": "2026H1",
+    "known_at": "2026-12-05T05:08:32.530837+00:00",
+    "scope": "智能配用电、医疗服务和融资租赁等分别列报；按验收和业务类别核对。",
+    "source": "https://static.cninfo.com.cn/finalpage/2026-08-31/1225534423.PDF#page=200"
+  },
+  {
+    "symbol": "603556.SH",
+    "name": "海兴电力",
+    "industry": "grid",
+    "period": "2026H1",
+    "known_at": "2026-12-05T05:08:32.530837+00:00",
+    "scope": "用电计量与配网项目按产品和区域复核；合并口径涉及同一控制下企业合并，比较期使用重述数据。",
+    "source": "https://static.cninfo.com.cn/finalpage/2026-08-18/1225478567.PDF#page=6"
+  },
+  {
+    "symbol": "002270.SZ",
+    "name": "华明装备",
+    "industry": "grid",
+    "period": "2026Q3",
+    "known_at": "2026-12-05T05:08:32.530837+00:00",
+    "scope": "区分电力设备直接出口与间接出口，核对实际收入确认口径。",
+    "source": "https://static.cninfo.com.cn/finalpage/2026-10-27/1225622378.PDF#page=2"
+  },
+  {
+    "symbol": "300693.SZ",
+    "name": "盛弘股份",
+    "industry": "grid",
+    "period": "2026H1",
+    "known_at": "2026-12-05T05:08:32.530837+00:00",
+    "scope": "工业配套电源包含电能质量业务，新能源电能变换设备另列。",
+    "source": "https://static.cninfo.com.cn/finalpage/2026-08-11/1225466306.PDF#page=13"
   }
 ]

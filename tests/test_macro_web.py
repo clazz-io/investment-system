@@ -63,6 +63,21 @@ class MacroWebTests(unittest.TestCase):
         self.assertEqual(200, response.status_code, response.text)
         self.client.headers["X-CSRF-Token"] = response.json()["csrf_token"]
 
+    def test_research_views_are_authenticated_and_read_only(self):
+        routes = ("/api/v1/research/data-health", "/api/v1/research/industries/aluminum",
+                  "/api/v1/research/industries/grid", "/research/aluminum", "/research/grid")
+        for route in routes:
+            self.assertEqual(401, self.client.get(route).status_code)
+        self.login()
+        before = sqlite_count(self.db, "audit_log")
+        for route in routes:
+            response = self.client.get(route, params={"as_of": "2026-01-01"})
+            self.assertEqual(200, response.status_code, response.text)
+            self.assertNotIn("account_id", response.text)
+            self.assertEqual(405, self.client.post(route).status_code)
+        self.assertEqual(404, self.client.get("/research/other").status_code)
+        self.assertEqual(before, sqlite_count(self.db, "audit_log"))
+
     def test_macro_routes_require_authentication(self) -> None:
         response = self.client.get("/api/v1/macro/series")
         self.assertEqual(401, response.status_code)

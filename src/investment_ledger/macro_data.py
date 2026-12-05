@@ -27,6 +27,7 @@ from .macro_models import (
     canonical_observation_hash,
     indicator_definition,
     load_indicator_registry,
+    load_research_registry,
 )
 
 
@@ -100,6 +101,8 @@ def _decimal_text(value: object, field: str) -> str:
 
 def _definition(conn: sqlite3.Connection, series_id: str) -> IndicatorDefinition:
     registry = load_indicator_registry()
+    if series_id not in registry.definitions:
+        registry = load_research_registry()
     try:
         definition = indicator_definition(registry, series_id)
     except (KeyError, ValueError) as exc:

@@ -3,13 +3,17 @@
 个人投资研究框架、交易纪律、可审计账本和历史回放，集中在一个仓库。
 这是辅助研究与验证的**决策实验室**，不是自动交易系统，也不保证投资收益。
 
+## 基本面研究
+
+在独立 SQLite 研究库中导入公开资料，用 `ledger research report aluminum` 或 `ledger research report grid` 查看历史时点的行业报告。只读 Web 控制台的「产业研究」使用同一读模型。数据导入、出处、复现命令与覆盖边界见[里程碑验收记录](docs/research-verification.md)。
+
 ## 快速开始
 
 环境：Git + Python 3.11 至 3.13，推荐 3.13。核心无第三方运行时依赖。
 macOS / Linux 可直接运行；Windows 请在 WSL2 的 Linux 文件系统内运行。
 当前文件锁和目录同步依赖 Unix API，不支持原生 Windows Python。
 
-先使用已获授权的 GitHub 账号克隆私有仓库，再安装和运行：
+克隆仓库后，在虚拟环境中安装和运行：
 
 ```bash
 git clone https://github.com/clazz-io/investment-system.git

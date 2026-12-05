@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}产业研究 · 投资账本{% endblock %}
+{% block content %}
+<nav aria-label="行业切换"><a href="/research/aluminum{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">电解铝</a> · <a href="/research/grid{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">电网设备</a></nav>
+<h1>{{ '电解铝' if industry == 'aluminum' else '电网设备' }}研究</h1>
+<p>查询截止 {{ report.as_of }} · 最新观测期 {{ report.data_cutoff or '缺失' }}</p>
+{% for sid, health in report.series.items() %}
+<section class="card">
+  <h2>{{ definitions[sid].name }}</h2>
+  <p>{{ health.status }} · 复核期限 {{ health.review_due or '待定' }}</p>
+  {% if health.history %}
+  <table class="table"><thead><tr><th>数据期</th><th>数值</th><th>原始资料</th></tr></thead>
+  <tbody>{% for row in health.history|reverse %}<tr><td>{{ row.period_end }}</td><td>{{ row.value }} {{ row.unit }}</td>
+  <td><a href="{{ row.source_url }}">引自{{ definitions[sid].source }}网站</a> · {{ row.verification_status }}</td></tr>{% endfor %}</tbody></table>
+  {% else %}<p>尚无可见观测。</p>{% endif %}
+</section>
+{% endfor %}
+<section class="card"><h2>经营证据</h2><dl>{% for key, item in report.evidence.items() %}<dt>{{ key }}</dt><dd>{{ item }}</dd>{% endfor %}</dl>
+{% if industry == 'aluminum' %}<p>实际吨铝利润代理：必要成本口径待核。</p>{% endif %}
+{% for card in report.get('filings', []) %}
+<p>{{ card.symbol }} · {{ card.period_end }} · {{ card.verification_status }} · <a href="{{ card.source_url }}">公司公告（{{ card.locator }}）</a><br>
+{% if card.kind == 'procurement' %}{{ card.category }} · {{ card.lot }} · {{ card.stage }} · {{ card.amount }} 元
+{% elif card.get('quality') %}毛利率变动 {{ card.quality.change.get('gross_margin_pp', '缺失') }} 个百分点 · 经营现金流变化 {{ card.quality.change.get('operating_cashflow', '缺失') }} 元{% endif %}</p>
+{% endfor %}
+</section>
+<section class="card"><h2>公司复核</h2><ul>{% for item in report.company_disclosures %}<li>{{ item.name }} · {{ item.scope }} <a href="{{ item.source }}">{{ item.period }} 公司披露</a></li>{% endfor %}</ul>
+<ul>{% for key, fields in report.company_review.items() %}<li>{{ key }}：{{ fields|join('、') }}</li>{% endfor %}</ul></section>
+<section class="card"><h2>证据缺口</h2><ul>{% for field in report.missing %}<li>{{ field }}</li>{% endfor %}</ul></section>
+{% endblock %}

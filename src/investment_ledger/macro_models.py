@@ -218,6 +218,10 @@ def load_indicator_registry(path: Path | str | None = None) -> IndicatorRegistry
     return IndicatorRegistry("1", definitions, _sha256(canonical))
 
 
+def load_research_registry() -> IndicatorRegistry:
+    return load_indicator_registry(CONFIG_DIR / "research-indicators-v1.json")
+
+
 def indicator_definition(registry: IndicatorRegistry, series_id: str) -> IndicatorDefinition:
     key = str(series_id or "").strip()
     try:

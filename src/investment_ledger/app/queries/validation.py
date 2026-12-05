@@ -7,7 +7,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
 from ...db import SCHEMA_VERSION, validate_schema
-from ...macro_models import load_indicator_registry
+from ...macro_models import load_indicator_registry, load_research_registry
 
 
 def _decimal(value: object) -> Decimal | None:
@@ -198,7 +198,12 @@ def validation_result(conn: sqlite3.Connection) -> dict[str, object]:
         stored = {
             row["series_id"] for row in conn.execute("SELECT series_id FROM analysis_series")
         }
-        macro_missing_series = [{"series_id": series_id} for series_id in sorted(expected - stored)]
+        # Official industry releases share these tables but have their own coverage contract.
+        # All integrity, source and replay checks below still apply to the stored rows.
+        if stored - load_research_registry().definitions.keys() or conn.execute(
+            "SELECT 1 FROM analysis_features LIMIT 1"
+        ).fetchone():
+            macro_missing_series = [{"series_id": series_id} for series_id in sorted(expected - stored)]
         unknown = {"", "unknown", "unknown-source", "未核查", "未知"}
         macro_unknown_sources = [
             {"subject": row["subject"], "source": row["source"]}

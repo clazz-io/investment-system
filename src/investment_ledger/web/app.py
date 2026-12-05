@@ -2,6 +2,7 @@
 package stays usable without the ``[web]`` extra."""
 from __future__ import annotations
 
+from contextlib import closing
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -398,6 +399,35 @@ def create_app(
             })
         finally:
             conn.close()
+
+    @app.get("/api/v1/research/data-health", dependencies=[RequireSession])
+    def research_health(as_of: str | None = None):
+        from ..app.queries.research import source_health
+        from ..research_sources import SOURCES
+
+        cutoff = as_of or clock.now().isoformat()
+        with closing(pool.connect()) as conn:
+            return [source_health(conn, sid, cutoff) for sid in SOURCES]
+
+    def read_industry(industry: str, as_of: str | None):
+        from ..app.queries.industries import aluminum_report, grid_report
+
+        reports = {"aluminum": aluminum_report, "grid": grid_report}
+        if industry not in reports:
+            raise AppError("not_found", "unknown research industry", http_status=404)
+        with closing(pool.connect()) as conn:
+            return reports[industry](conn, as_of or clock.now().isoformat())
+
+    @app.get("/api/v1/research/industries/{industry}", dependencies=[RequireSession])
+    def industry_api(industry: str, as_of: str | None = None):
+        return read_industry(industry, as_of)
+
+    @app.get("/research/{industry}", dependencies=[RequireSession])
+    def industry_page(request: Request, industry: str, as_of: str | None = None):
+        from ..macro_models import load_research_registry
+
+        return _render(request, "research.html", {"report": read_industry(industry, as_of),
+                       "industry": industry, "definitions": load_research_registry().definitions})
 
     @app.get("/api/v1/macro/series", dependencies=[RequireSession])
     def api_macro_series() -> dict[str, object]:
