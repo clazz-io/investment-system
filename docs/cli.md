@@ -379,3 +379,34 @@ ledger web --db "$LEDGER_DB" --host 127.0.0.1 --port 8787
 ## 数据安全
 
 `data/private/ledger.sqlite3`包含完整成交和账户信息，不进入 Git。原始文件中的股东账号、资金账号和流水序号不得暴露在公开审计详情或报告中。数据库可能保留原始源路径、业务数据及内部账户 ID；不得把内部数据库当作已脱敏数据。对外分享报告时须删除账户 ID、绝对金额和原始流水。
+
+# 回测与数据审计
+
+运行确定性的合成完整框架回测：
+
+```bash
+python -m investment_ledger backtest synthetic --out /tmp/framework-backtest
+```
+
+运行私有账本的只读数据就绪审计：
+
+```bash
+python -m investment_ledger backtest audit-ledger \
+  --db data/private/ledger.sqlite3 \
+  --out data/private/reports/backtest-audit
+```
+
+`synthetic` 会比较 B0/B1/B2/B3/B4/FULL 六个策略臂，并输出 `backtest.json` 和 `backtest.md`。`audit-ledger` 只输出聚合计数、schema 版本和问题代码；出现点时数据、核验起点或生存者偏差阻断时，不能把结果解释为真实市场体系回测。
+
+收盘信号的截止时间是交易日北京时间 15:00。旧输入中只有日期的 `known_at` 按该日收盘处理，带时分秒的输入须注明时区。缺少持仓行情的策略会记录 `DATA_MISSING_HELD_BAR`，保留之前的日记录并停止计算收益指标。完整运行的策略在每个收盘日检查现金、股票总暴露和各盈利驱动组的硬约束；同一项连续两天越限，`rule_violations` 计两次。
+
+`input-audit` 会把持仓和对账单导入临时数据库副本，自动迁移副本所需的 schema，并在副本上检查能否进入完整回测；正式数据库保持只读：
+
+```bash
+python -m investment_ledger backtest input-audit \
+  --db data/private/ledger.sqlite3 \
+  --holdings /path/to/holdings.csv \
+  --as-of 2026-01-09 \
+  --statement /path/to/statement.csv \
+  --out data/private/reports/backtest-input-audit
+```

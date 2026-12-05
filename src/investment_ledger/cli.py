@@ -44,6 +44,13 @@ from .universe import freeze_universe, load_comparison_config
 from .app.queries.validation import validation_result
 from .app.errors import AppError, from_exception
 from .app.queries import macro as macro_queries
+from .backtest import (
+    audit_ledger_database,
+    audit_input_files,
+    run_backtest,
+    synthetic_request,
+    write_backtest_reports,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -241,6 +248,20 @@ def _parser() -> argparse.ArgumentParser:
     macro_scenarios.add_argument("--db", required=True)
     macro_scenarios.add_argument("--status")
     macro_scenarios.add_argument("--json", action="store_true")
+
+    backtest = sub.add_parser("backtest", help="run framework backtest or audit data readiness")
+    backtest_sub = backtest.add_subparsers(dest="backtest_command", required=True)
+    synthetic = backtest_sub.add_parser("synthetic", help="run deterministic synthetic framework validation")
+    synthetic.add_argument("--out", required=True)
+    audit = backtest_sub.add_parser("audit-ledger", help="read-only aggregate audit of a ledger database")
+    audit.add_argument("--db", required=True)
+    audit.add_argument("--out", required=True)
+    input_audit = backtest_sub.add_parser("input-audit", help="import broker exports into a temporary copy and audit readiness")
+    input_audit.add_argument("--db", required=True)
+    input_audit.add_argument("--holdings", required=True)
+    input_audit.add_argument("--as-of", required=True)
+    input_audit.add_argument("--statement", action="append", default=[])
+    input_audit.add_argument("--out", required=True)
     return parser
 
 
@@ -672,6 +693,39 @@ def _execute(args: argparse.Namespace) -> None:
                 _print_json(payload)
         finally:
             conn.close()
+        return
+
+    if args.command == "backtest":
+        if args.backtest_command == "synthetic":
+            result = run_backtest(synthetic_request())
+            paths = write_backtest_reports(result, args.out)
+            _print_json({
+                "run_id": result.run_id,
+                "status": result.status,
+                "report_dir": str(Path(args.out).expanduser().resolve()),
+                "files": [path.name for path in paths],
+                "issues": [issue.to_dict() for issue in result.issues],
+            })
+        elif args.backtest_command == "audit-ledger":
+            audit = audit_ledger_database(args.db)
+            out = Path(args.out).expanduser().resolve()
+            out.mkdir(parents=True, exist_ok=True)
+            target = out / "ledger-audit.json"
+            _write_json(target, audit.to_dict())
+            _print_json(audit.to_dict())
+        elif args.backtest_command == "input-audit":
+            payload = audit_input_files(
+                args.db,
+                args.holdings,
+                args.as_of,
+                args.statement,
+            )
+            out = Path(args.out).expanduser().resolve()
+            out.mkdir(parents=True, exist_ok=True)
+            _write_json(out / "input-audit.json", payload)
+            _print_json(payload)
+        else:
+            raise ValueError(f"unsupported backtest command: {args.backtest_command}")
         return
 
     conn = _open_initialized(args.db)

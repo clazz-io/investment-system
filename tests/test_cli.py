@@ -142,6 +142,68 @@ class CliTests(unittest.TestCase):
         self.assertEqual(0, code, error)
         self.assertIn("status=ok", output)
 
+    def test_backtest_synthetic_command_writes_framework_reports(self) -> None:
+        output_dir = self.root / "backtest"
+        code, output, error = self.run_cli(
+            "backtest", "synthetic", "--out", str(output_dir)
+        )
+        self.assertEqual(0, code, error)
+        self.assertEqual("", error)
+        payload = json.loads(output)
+        self.assertEqual("success", payload["status"])
+        self.assertTrue((output_dir / "backtest.json").exists())
+        self.assertTrue((output_dir / "backtest.md").exists())
+
+    def test_backtest_audit_command_does_not_expose_private_rows(self) -> None:
+        import sqlite3
+
+        db = self.root / "legacy.sqlite3"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE trades(account_id TEXT, trade_date TEXT)")
+        conn.execute("CREATE TABLE market_prices(symbol TEXT, trade_date TEXT)")
+        conn.commit()
+        conn.close()
+        output_dir = self.root / "audit"
+        code, output, error = self.run_cli(
+            "backtest", "audit-ledger", "--db", str(db), "--out", str(output_dir)
+        )
+        self.assertEqual(0, code, error)
+        self.assertEqual("", error)
+        payload = json.loads(output)
+        self.assertIn("DATA_NO_MACRO_HISTORY", {item["code"] for item in payload["issues"]})
+        self.assertNotIn("account_id", output)
+        self.assertNotIn(str(db.resolve()), output)
+        saved = json.loads((output_dir / "ledger-audit.json").read_text(encoding="utf-8"))
+        self.assertEqual(payload, saved)
+
+    def test_backtest_input_audit_command_uses_sandbox(self) -> None:
+        self.assertEqual(0, self.run_cli("init", "--db", str(self.db))[0])
+        holdings = self.write_csv(
+            "holdings.csv",
+            [
+                "证券名称", "证券代码", "可用数量", "当前数量", "成本价", "市值价",
+                "市值", "融资负债数量", "融资负债金额", "市场",
+            ],
+            [{
+                "证券名称": "测试股份", "证券代码": "601567", "可用数量": "100",
+                "当前数量": "100", "成本价": "10", "市值价": "11", "市值": "1100",
+                "融资负债数量": "0", "融资负债金额": "0", "市场": "上海",
+            }],
+        )
+        output_dir = self.root / "input-audit"
+        code, output, error = self.run_cli(
+            "backtest", "input-audit", "--db", str(self.db),
+            "--holdings", str(holdings), "--as-of", "2026-08-23",
+            "--out", str(output_dir),
+        )
+        self.assertEqual(0, code, error)
+        self.assertEqual("", error)
+        payload = json.loads(output)
+        self.assertTrue(payload["sandbox_only"])
+        self.assertEqual("unverified", payload["holdings"]["verification_status"])
+        self.assertFalse(payload["ready_for_full_backtest"])
+        self.assertTrue((output_dir / "input-audit.json").exists())
+
     def test_industry_profile_cli(self) -> None:
         code, output, error = self.run_cli(
             "industry-profile",
