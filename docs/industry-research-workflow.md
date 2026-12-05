@@ -49,3 +49,17 @@ ledger research company --symbol 600887.SH --db research.sqlite3 --period 2025-1
 **市场卡**使用 `kind=company_market`，证券代码标识研究对象，`subject` 标识数据主体。按同年、品类、地区、渠道、调查面板记录市场零售额、公司或竞对零售额份额，也可记录出生人口作为需求背景。两期同口径市场金额和份额齐全时，按“先市场、后份额”的次序分解零售额变化：市场规模增量乘基期份额，本期市场规模乘份额增量。交互项包含在后者中。缺少可比市场规模时，只报告份额变动和零售额持平所对应的市场变动阈值。不同价位和面板的竞对指标单独列示，零售额分解不会加入出厂收入归因。
 
 可运行的合成输入与反例见 [公司产品回归测试](../tests/test_company_products.py)。
+
+## 乳业公司三表与估值
+
+`research-strategies-v3.json` 将中国飞鹤纳入消费行业的乳制品目录，沿用通用年度产品勾稽，再从经复核的六月合并三表建立期初余额。模型使用人民币元和小数形式的比率。假设文件绑定公司、期末、参数形成时间以及悲观、基准、乐观三个情景。两份证据的登记版本必须在查询截止时可见。示例字段和独立折现校验见 [合成回归](../tests/test_valuation.py)。
+
+```sh
+ledger research strategy consumer --segment dairy --symbol 06186.HK
+ledger research filing --db research.sqlite3 --card interim.json --original interim.pdf --reviewed
+ledger research valuation --db research.sqlite3 --symbol 06186.HK --assumptions assumptions.json --as-of YYYY-MM-DD
+```
+
+上一完整年度的产品收入与情景中的各产品增长率、毛利率决定全年经营规模。第一段预测用全年预测减去已披露的上半年合并收入与毛利。四个后续年度依次滚动营运资本、生产资产、牛群资产、现金和权益。资本化租赁采用续接资产和维持同额融资的简化假设。每期检查资产负债平衡、现金变动及从现金流表还原的企业自由现金流（FCFF）。
+
+按六月末为计量日折现下半年及以后各期 FCFF。永续现金流以投入资本回报率和长期增长率决定再投资。报告分别列明经营企业价值、闲置资金、债务、租赁、少数股东和流通在外普通股数。少数股东价值可按账面值的一定倍数估计。固定其他假设逐项上调及下调，敏感度按每股价值的绝对变化排序。情景超出边界会返回不可计算，缺数据须补原始凭证。模型仅作研究测算。

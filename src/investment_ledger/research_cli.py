@@ -30,6 +30,11 @@ def register(sub):
     company.add_argument("--as-of", required=True)
     company.add_argument("--period", help="December year-end, default latest visible filing")
     company.add_argument("--format", choices=("json", "markdown"), default="json")
+    valuation = commands.add_parser("valuation", help="project dairy financial statements and discount FCFF")
+    valuation.add_argument("--symbol", required=True)
+    valuation.add_argument("--db", required=True)
+    valuation.add_argument("--as-of", required=True)
+    valuation.add_argument("--assumptions", type=Path, required=True)
     sources = commands.add_parser("sources")
     imp = commands.add_parser("ingest")
     imp.add_argument("--db", required=True)
@@ -63,7 +68,7 @@ def register(sub):
     filing.add_argument("--original", type=Path, required=True)
     filing.add_argument("--revision", type=int, default=0)
     filing.add_argument("--reviewed", action="store_true")
-    for parser in (plan, sources, imp, health, report, filing, company):
+    for parser in (plan, sources, imp, health, report, filing, company, valuation):
         parser.add_argument("--json", action="store_true", help="JSON output (default)")
 
 
@@ -130,6 +135,10 @@ def execute(args):
         raise ValueError("initialize an explicit research database with ledger init --db first")
     writable = args.research_command == "filing" or (args.research_command == "ingest" and not args.dry_run)
     with closing((connect if writable else connect_readonly)(args.db)) as conn:
+        if args.research_command == "valuation":
+            from .valuation import valuation_report
+
+            return valuation_report(conn, args.symbol, args.as_of, json.loads(args.assumptions.read_text()))
         if args.research_command == "company":
             from .company_products import company_report
             from .research_reports import company_markdown

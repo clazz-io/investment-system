@@ -14,7 +14,7 @@ from .macro_models import canonical_observation_hash
 FIELDS = ("revenue", "cost", "gross_profit")
 DRIVERS = {"revenue": ("volume", "price", "mix"), "cost": ("volume", "materials_and_mix")}
 MARKET_METRICS = {"own_share_pct", "peer_share_pct", "market_retail_cny", "births_10k"}
-KINDS = ("company_accounts", "company_market")
+KINDS = ("company_accounts", "company_market", "valuation_interim")
 
 
 def required_text(obj, field):
@@ -65,10 +65,15 @@ def check_company_card(card, raw, now):
     period = date.fromisoformat(required_text(card, "period_end"))
     if (
         period.isoformat() != card["period_end"]
-        or (period.month, period.day) != (12, 31)
+        or (period.month, period.day) != ((6, 30) if card["kind"] == "valuation_interim" else (12, 31))
         or not period <= published <= now.date()
     ):
-        raise ValueError("expected a published December year-end observation")
+        raise ValueError("unexpected or unpublished statement period")
+    if card["kind"] == "valuation_interim":
+        from .valuation import check_interim
+
+        check_interim(card)
+        return stable_id("valuation-interim", symbol, period.isoformat())
     if card["kind"] == "company_market":
         metric = required_text(card, "metric")
         if metric not in MARKET_METRICS:

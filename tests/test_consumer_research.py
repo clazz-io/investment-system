@@ -127,7 +127,11 @@ class ResearchMandateTests(unittest.TestCase):
             register_filing(conn, clock(2), revised, RAW, 1, False)
             latest = consumer_report(conn, "2027-06-02")
             self.assertFalse(any(x["period"] == "2025-12-31" for x in latest["annual_comparisons"]))
-            self.assertEqual(r["inputs_hash"], consumer_report(conn, "2027-06-01")["inputs_hash"])
+            historical = consumer_report(conn, "2027-06-01", segment="dairy", symbol="600887.SH")
+            self.assertEqual(r["inputs_hash"], historical["inputs_hash"])
+            sector = consumer_report(conn, "2027-06-01")
+            self.assertIn("06186.HK", {ref["symbol"] for ref in sector["company_disclosures"]})
+            self.assertNotEqual(r["inputs_hash"], sector["inputs_hash"])
             self.assertFalse(consumer_report(conn, "2026-01-01")["filings"])
             for other in (grid_report, aluminum_report):
                 result = other(conn, "2027-06-02")
