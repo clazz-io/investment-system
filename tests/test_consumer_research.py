@@ -21,6 +21,7 @@ def filing(year, sales="20", **extra):
         kind="consumer_operations",
         segment="dairy",
         product="液体乳",
+        volume_basis="合成样本同一产品及渠道范围",
         currency="CNY",
         symbol="600887.SH",
         period_end=f"{year}-12-31",

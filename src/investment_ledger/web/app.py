@@ -407,10 +407,24 @@ def create_app(
             conn.close()
 
     @app.get("/api/v1/research/companies/{symbol}", dependencies=[RequireSession])
-    def company_research(symbol: str, as_of: str | None = None):
+    def company_research(symbol: str, as_of: str | None = None, period: str | None = None):
         from ..company_products import company_report
         with closing(pool.connect()) as conn:
-            return company_report(conn, symbol, as_of or clock.now().isoformat())
+            try:
+                return company_report(conn, symbol, as_of or clock.now().isoformat(), period)
+            except ValueError as exc:
+                raise AppError("invalid_report_period", str(exc)) from exc
+
+    @app.get("/api/v1/research/evidence", dependencies=[RequireSession])
+    def research_evidence(as_of: str | None = None, industry: str | None = None, segment: str | None = None,
+                          symbol: str | None = None, period: str | None = None):
+        from ..app.queries.industries import company_evidence_cards
+        with closing(pool.connect()) as conn:
+            try:
+                return company_evidence_cards(conn, as_of or clock.now().isoformat(), industry=industry,
+                                              segment=segment, symbol=symbol, period=period)
+            except ValueError as exc:
+                raise AppError("invalid_evidence_filter", str(exc)) from exc
 
     @app.get("/api/v1/research/data-health", dependencies=[RequireSession])
     def research_health(as_of: str | None = None):
@@ -424,21 +438,31 @@ def create_app(
     from ..app.queries.industries import REPORTS
     from ..research_strategy import INDUSTRIES
 
-    def read_industry(industry: str, as_of: str | None):
+    def read_industry(industry, as_of, segment, symbol, period):
         if industry not in INDUSTRIES:
             raise AppError("not_found", "unknown research industry", http_status=404)
         with closing(pool.connect()) as conn:
-            return REPORTS[industry](conn, as_of or clock.now().isoformat())
+            options = {}
+            if any((segment, symbol, period)):
+                if industry != "consumer":
+                    raise AppError("invalid_research_scope", "company reports require a supported research industry")
+                options = {"segment": segment, "symbol": symbol, "period": period}
+            try:
+                return REPORTS[industry](conn, as_of or clock.now().isoformat(), **options)
+            except ValueError as exc:
+                raise AppError("invalid_research_scope", str(exc)) from exc
 
     @app.get("/api/v1/research/industries/{industry}", dependencies=[RequireSession])
-    def industry_api(industry: str, as_of: str | None = None):
-        return read_industry(industry, as_of)
+    def industry_api(industry: str, as_of: str | None = None, segment: str | None = None,
+                     symbol: str | None = None, period: str | None = None):
+        return read_industry(industry, as_of, segment, symbol, period)
 
     @app.get("/research/{industry}", dependencies=[RequireSession])
-    def industry_page(request: Request, industry: str, as_of: str | None = None):
+    def industry_page(request: Request, industry: str, as_of: str | None = None, segment: str | None = None,
+                      symbol: str | None = None, period: str | None = None):
         from ..macro_models import load_research_registry
 
-        return _render(request, "research.html", {"report": read_industry(industry, as_of),
+        return _render(request, "research.html", {"report": read_industry(industry, as_of, segment, symbol, period),
                        "industry": industry, "industries": INDUSTRIES, "definitions": load_research_registry().definitions})
 
     @app.get("/api/v1/macro/series", dependencies=[RequireSession])

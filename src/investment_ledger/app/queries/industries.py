@@ -7,11 +7,12 @@ import json
 
 from ...config_paths import CONFIG_DIR
 
-from ...research_strategy import INDUSTRIES, edition_at, matches_company, strategy
+from ...research_strategy import INDUSTRIES, annual_period, company_segments, edition_at, matches_company, strategy
 from ...aluminum import margin
 from ...industry_profiles import load_industry_profiles, resolve_industry_profile
 from ...macro_data import _as_of
 from ...macro_models import canonical_observation_hash
+from ..calendar import register_utc_clock
 from .research import source_health
 
 
@@ -221,6 +222,12 @@ def finish_report(report, industry, *, segment_id=None, target_symbol=None):
         inputs["strategy_hashes"] = [p["rules_hash"] for p in paths]
     if "company_analysis" in report:
         inputs["company_inputs_hash"] = report["company_analysis"]["inputs_hash"]
+    if segment_id is not None:
+        inputs["segment"] = segment_id
+    if target_symbol is not None:
+        inputs["subject"] = (industry, segment_id, target_symbol, report["period_end"])
+        if "company_analysis" in report:
+            inputs["company_model"] = report["company_analysis"]["model_version"]
     report["inputs_hash"] = canonical_observation_hash(inputs)
     report["evidence_card"] = {
         "as_of_date": report["as_of"][:10],
@@ -237,12 +244,43 @@ def finish_report(report, industry, *, segment_id=None, target_symbol=None):
             "missing_fields": report["missing"],
         },
     }
+    if target_symbol is not None:
+        period = report["period_end"]
+        # An explicit date with no reviewed filing is a lookup gap, not issuer evidence.
+        has_period = "company_analysis" in report or any(
+            c["period_end"] == period and c["verification_status"] == "verified" for c in report["filings"]
+        )
+        if not has_period:
+            report["evidence_card"] = None
+            return report
+        card = report["evidence_card"]
+        card.update(scope_type="symbol", scope_id=target_symbol)
+        card["payload"].update(
+            schema="company-research-v1",
+            industry=industry,
+            segment=segment_id,
+            symbol=target_symbol,
+            period_end=period,
+            analysis_as_of=report["as_of"],
+            strategy_hash=report["strategies"][0]["rules_hash"],
+            company_analysis=report.get("company_analysis"),
+            operating_comparisons=report["annual_comparisons"],
+            operating_sources=[
+                {key: c[key] for key in ("industry", "segment", "symbol", "period_end", "source_url", "raw_sha256", "locator",
+                                         "revision", "known_at", "inputs_hash", "verification_status")}
+                for c in report["filings"]
+            ],
+        )
     return report
 
 
-def consumer_report(conn, as_of, *, segment=None, symbol=None):
+def consumer_report(conn, as_of, *, segment=None, symbol=None, period=None):
     from ...consumer import annual_comparisons
 
+    if period is not None:
+        if not symbol:
+            raise ValueError("select a company to query a report period")
+        annual_period(period)
     report = industry_base(conn, "consumer", (), as_of)
     if segment or symbol:
         strategy("consumer", segment, symbol, as_of=as_of)
@@ -251,13 +289,35 @@ def consumer_report(conn, as_of, *, segment=None, symbol=None):
         for c in filing_history(conn, "consumer", report["as_of"])
         if (not segment or c["segment"] == segment) and (not symbol or c["symbol"] == symbol)
     ]
+    shared_company = False
+    if symbol:
+        from ...company_products import company_report
+
+        shared_company = len(company_segments(symbol, edition_at(as_of)["industries"])) > 1
+        company = None if shared_company else company_report(conn, symbol, report["as_of"], period)
+        if period is None:
+            periods = [c["period_end"] for c in cards]
+            if company is not None and company["period_end"] is not None:
+                periods.append(company["period_end"])
+            period = max(periods, default=None)
+            if company is not None and period is not None and period != company["period_end"]:
+                company = company_report(conn, symbol, report["as_of"], period)
+        report["period_end"] = period
+        if company is not None and company["annual"]:
+            report["company_analysis"] = company
+        if period:
+            prior_period = f"{int(period[:4]) - 1:04d}-12-31"
+            cards = [c for c in cards if c["period_end"] in (prior_period, period)]
     report["company_disclosures"] = [
         r
         for r in report["company_disclosures"]
-        if (not segment or r.get("segment") == segment) and (not symbol or r["symbol"] == symbol)
+        if (not segment or r.get("segment") == segment)
+        and (not symbol or (r["symbol"] == symbol and period and r.get("period_end") == period))
     ]
     verified = [c for c in cards if c["verification_status"] == "verified"]
     comparisons = annual_comparisons(verified)
+    if symbol:
+        comparisons = [r for r in comparisons if r["period"] == period]
     facts = {}
     latest = {}
     for row in comparisons:
@@ -288,14 +348,51 @@ def consumer_report(conn, as_of, *, segment=None, symbol=None):
         missing=["同口径终端零售销量", "经销商及零售商期末库存", "产品级经营现金流"],
         company_review={},
     )
-    if symbol:
-        from ...company_products import company_report
-
-        company = company_report(conn, symbol, report["as_of"])
-        if company["annual"]:
-            report["company_analysis"] = company
-            report["data_cutoff"] = max(report["data_cutoff"] or "", company["period_end"])
+    if "company_analysis" in report:
+        report["data_cutoff"] = max(report["data_cutoff"] or "", period)
+    elif symbol and not any(c["period_end"] == period for c in verified):
+        report["missing"].append("查询报告期尚无已核验公司披露")
+    if shared_company:
+        report["missing"].append("公司覆盖多个子行业，合并产品财报尚无子行业归属，仅采用明确标注本子行业的披露")
     return finish_report(report, "consumer", segment_id=segment, target_symbol=symbol)
+
+
+def company_evidence_cards(conn, as_of, *, symbol=None, segment=None, period=None, industry=None):
+    """Read recorded issuer evidence as it stood at the cutoff, including prior versions."""
+    if period is not None:
+        annual_period(period)
+    register_utc_clock(conn)
+    cutoff = _as_of(as_of).isoformat()
+    params = {"cutoff": cutoff}
+    filters = []
+    for name, column, value in (
+        ("symbol", "s.scope_id", symbol), ("segment", "json_extract(s.payload_json,'$.segment')", segment),
+        ("period", "json_extract(s.payload_json,'$.period_end')", period),
+        ("industry", "json_extract(s.payload_json,'$.industry')", industry),
+    ):
+        if value is not None:
+            params[name] = value
+            filters.append(f" AND {column} = :{name}")
+    rows = conn.execute("""
+        WITH first_receipts AS (
+            SELECT subject_id, MIN(seq) AS seq FROM audit_log
+            WHERE subject_type='decision_snapshot' AND action='evidence.record' GROUP BY subject_id
+        )
+        SELECT s.*, a.occurred_at AS recorded_at FROM first_receipts f
+        JOIN decision_snapshots s ON s.snapshot_id=f.subject_id
+        JOIN audit_log a ON a.seq=f.seq
+        WHERE s.scope_type='symbol' AND s.signal_type='fundamental_research'
+        AND json_extract(s.payload_json,'$.schema')='company-research-v1'
+        AND json_extract(s.payload_json,'$.symbol')=s.scope_id
+        AND utc_instant(s.available_at)<=utc_instant(:cutoff)
+        AND utc_instant(a.occurred_at)<=utc_instant(:cutoff)
+        """ + "".join(filters) + " ORDER BY utc_instant(a.occurred_at) DESC, s.snapshot_id", params)
+    cards = []
+    for row in rows:
+        card = dict(row)
+        card["payload"] = json.loads(card.pop("payload_json"))
+        cards.append(card)
+    return cards
 
 
 REPORTS = {"aluminum": aluminum_report, "grid": grid_report, "consumer": consumer_report}

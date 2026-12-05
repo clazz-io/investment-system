@@ -391,7 +391,7 @@ def valuation_report(conn, symbol, as_of, inputs):
     inputs_hash = canonical_observation_hash(
         dict(
             assumptions=inputs,
-            annual=annual["inputs_hash"],
+            annual=annual["accounting_inputs_hash"],
             interim=row[1],
             mandate=path["rules_hash"],
             model=MODEL,
@@ -406,7 +406,7 @@ def valuation_report(conn, symbol, as_of, inputs):
                 as_of=cutoff,
                 currency="CNY",
                 inputs_hash=inputs_hash,
-                annual_hash=annual["inputs_hash"],
+                annual_hash=annual["accounting_inputs_hash"],
                 interim_receipt=row[1],
                 scenarios=results,
                 sensitivity=runs,

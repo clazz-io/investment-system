@@ -213,10 +213,10 @@ def company_markdown(report):
                 "",
                 "## 收入与成本的变动原因",
                 "",
-                "管理层披露的因素金额取自年报。剩余差额等于实际同比增减减去已披露影响，可能包含取整或尚未披露的因素。",
+                "已解释金额为年报已量化因素之和。未解释残差等于收入增减减去已解释金额。未披露的因素显示为缺失，残差可能包含披露取整。",
                 "",
-                "| 产品 | 销量对收入 | 售价对收入 | 结构对收入 | 收入剩余（元） | 销量对成本 | 材料与结构对成本 | 成本剩余（元） |",
-                "|---|---:|---:|---:|---:|---:|---:|---:|",
+                "| 产品 | 销量对收入（亿元） | 售价对收入（亿元） | 结构对收入（亿元） | 已解释收入（元） | 未解释残差（元） | 销量对成本（亿元） | 材料与结构对成本（亿元） | 成本剩余（元） |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
         for name, r in cmp["products"].items():
@@ -225,13 +225,21 @@ def company_markdown(report):
             rev, cost = r["revenue_bridge"], r["cost_bridge"]
             x, y = rev["effects"], cost["effects"]
             lines.append(
-                f"| {name} | {yi(x['volume'])} | {yi(x['price'])} | {yi(x['mix'])} | {rev['residual']} | {yi(y['volume'])} | {yi(y['materials_and_mix'])} | {cost['residual']} |"
+                f"| {name} | {yi(x['volume'])} | {yi(x['price'])} | {yi(x['mix'])} | {rev['explained']} | {rev['residual']} | {yi(y['volume'])} | {yi(y['materials_and_mix'])} | {cost['residual']} |"
             )
         mb = cmp.get("main_revenue_bridge") or cmp["consolidated_revenue_bridge"]
         fx = mb["effects"]
         lines.append(
-            f"| {target}合计（已披露项） | {yi(fx['volume'])} | {yi(fx['price'])} | {yi(fx['mix'])} | {mb['residual']} | — | — | — |"
+            f"| {target}合计（已披露项） | {yi(fx['volume'])} | {yi(fx['price'])} | {yi(fx['mix'])} | {mb['explained']} | {mb['residual']} | — | — | — |"
         )
+        lines.append("")
+        for name, scope_item in mb["unmatched_products"].items():
+            side = "仅本期列示" if scope_item["presence"] == "current_only" else "仅上期列示"
+            lines.append(f"- {name}（{side}）计入待解释残差的列示差额为 {scope_item['scope_contribution']} 元。")
+        if cmp["main_delta"] is not None:
+            group = cmp["consolidated_revenue_bridge"]
+            lines.append(f"- 合并口径收入变动 {group['change']} 元，已解释 {group['explained']} 元，"
+                         f"未解释残差 {group['residual']} 元，其中其他业务变动 {group['other_business_residual']} 元。")
         lines.extend(
             [
                 "",
@@ -261,8 +269,12 @@ def company_markdown(report):
         for name, r in cmp["products"].items():
             v = r.get("volume")
             if v:
+                current = "缺失" if v["current"] is None else f"{v['current']} {v['unit']}"
+                prior = "缺失" if v["prior"] is None else f"{v['prior']} {v['prior_unit']}"
                 lines.append(
-                    f"- {name}：本期销量 {v['current']} {v['unit']}，上期原表 {v['prior'] if v['prior'] is not None else '缺失'}，复算同比 {pct(v['calculated_pct'])}，本期披露同比 {pct(v['reported_pct'])}。"
+                    f"- {name}本期销量 {current}，上期原表 {prior}。原表算术增幅 {pct(v['raw_table_pct'])}，"
+                    f"公司披露同比 {pct(v['reported_pct'])}，同口径同比 {pct(v['calculated_pct'])}。"
+                    f"本期业务范围 {v['current_basis'] or '未核实'}，上期业务范围 {v['prior_basis'] or '未核实'}。"
                 )
     else:
         lines.append("缺少已核对的相邻可比年报或勾稽存在差额，暂不做同比归因。")

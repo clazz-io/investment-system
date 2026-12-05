@@ -311,7 +311,7 @@ def integrated_report(conn, symbol, cutoff, inputs, path):
         project,
         PRODUCT_STEPS,
     )
-    receipts = {"annual": annual["inputs_hash"], "quarter": q, "current_ytd": y, "prior_ytd": o}
+    receipts = {"annual": annual["accounting_inputs_hash"], "quarter": q, "current_ytd": y, "prior_ytd": o}
     digest = canonical_observation_hash(
         {"receipts": receipts, "assumptions": inputs, "model": MODEL, "mandate": path["rules_hash"]}
     )

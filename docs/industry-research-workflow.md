@@ -40,6 +40,18 @@ ledger research filing --db research.sqlite3 --card annual.json --original annua
 ledger research company --symbol 600887.SH --db research.sqlite3 --period 2025-12-31 --as-of YYYY-MM-DD --format markdown
 ```
 
+### 登记与检索公司证据
+
+消费研究按行业、子行业、证券代码和年报期末定位公司。以下示例先按指定研究截止时刻生成草案，再将同一份分析及来源登记到证据账本。登记之后按代码、子行业、年报期末任意组合检索。只读驾驶舱也提供 `GET /api/v1/research/evidence`，支持相同的筛选条件。
+
+```sh
+ledger research report consumer --db research.sqlite3 --segment dairy --symbol 600887.SH --period 2025-12-31 --as-of "$analysis_at"
+ledger research evidence-freeze --db research.sqlite3 --segment dairy --symbol 600887.SH --period 2025-12-31 --as-of "$analysis_at"
+ledger research evidence --db research.sqlite3 --industry consumer --segment dairy --symbol 600887.SH --period 2025-12-31 --as-of "$lookup_at"
+```
+
+`analysis_at` 是筛选当时可见财报和策略版本的时间，`lookup_at` 是查阅已登记卡片的时间，均可传带时区的时间戳。查阅截止早于登记时刻时，结果为空。相同输入和分析时点重复登记返回原编号，修订资料可以形成新版本。历史行业卡保留原归属。缺少所选报告期的已核验公司材料时，报告列出缺口。
+
 **财报卡**使用 `kind=company_accounts`，填写证券代码、原文 URL、原文 SHA-256、页码、期末日期、`currency=CNY` 和覆盖口径 `basis`。每行 `products` 记录可追溯、彼此互斥的产品名称及收入、成本。以元为单位使用十进制字符串。独立从报表读取 `main`（主营）、`other_business`（其他业务）、`consolidated`（合并营业收入与对应成本），不能用倒挤数代替披露值。产品合计与主营的差额、主营加其他业务与合并的差额均以元展示。任一检查未平即阻断同比归因。未经披露的子类指标在 `undisclosed` 中按子类列名，输出值为 null。
 
 若产品表覆盖全部合并收入，可填 `product_scope=consolidated`，只录入独立披露的合并收入和对应成本，产品直接加回合并报表。这种口径下产品收入和毛利占比的分母均为合并数。若原表披露产品收入和毛利，可用 `gross_profit` 录入毛利，由系统计算产品成本。两期产品覆盖层级变更时暂停同比归因。
@@ -49,6 +61,8 @@ ledger research company --symbol 600887.SH --db research.sqlite3 --period 2025-1
 **市场卡**使用 `kind=company_market`，证券代码标识研究对象，`subject` 标识数据主体。按同年、品类、地区、渠道、调查面板记录市场零售额、公司或竞对零售额份额，也可记录出生人口作为需求背景。两期同口径市场金额和份额齐全时，按“先市场、后份额”的次序分解零售额变化：市场规模增量乘基期份额，本期市场规模乘份额增量。交互项包含在后者中。缺少可比市场规模时，只报告份额变动和零售额持平所对应的市场变动阈值。不同价位和面板的竞对指标单独列示，零售额分解不会加入出厂收入归因。
 
 可运行的合成输入与反例见 [公司产品回归测试](../tests/test_company_products.py)。
+
+销量报告分别保存原表算术增幅、公司披露同比与经核对的同比。两年原表有实物量、单位相同且基数为正时可以复算算术增幅。经核对的同比还要求两期明确标注相同的业务范围 `volume_basis`，有披露同比时还须与复算值一致。经营卡的 `product_sales_t` 按吨录入，可附 `volume_basis` 和 `volume_yoy_pct`。每期收入归因保留实际变化、已披露因素之和及未解释残差，产品分类增减和其他业务变动可追溯到合计。因素取值缺失与已披露为零分别展示。
 
 ## 乳业公司三表与估值
 

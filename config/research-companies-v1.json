@@ -59,6 +59,7 @@
     "industry": "consumer",
     "segment": "dairy",
     "period": "2025年报",
+    "period_end": "2025-12-31",
     "known_at": "2026-12-05T05:25:14.589966+00:00",
     "scope": "液体乳按实物产销存、产品收入核对；现金流按集团合并口径。",
     "source": "https://static.cninfo.com.cn/finalpage/2026-04-30/1225259562.PDF#page=22"
@@ -69,6 +70,7 @@
     "industry": "consumer",
     "segment": "dairy",
     "period": "2026H1",
+    "period_end": "2026-06-30",
     "known_at": "2026-12-05T05:54:13.039358+00:00",
     "scope": "三类产品年度毛利与集团费用、牧场投入、合并现金流分别核对。",
     "source": "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0928/2026092801101.pdf#page=32"

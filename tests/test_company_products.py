@@ -166,6 +166,105 @@ class ProductTests(unittest.TestCase):
         c["products"][0]["volume_basis"] = "new channel"
         self.assertNotIn("derived_revenue_bridge", performance(c, sample())["products"]["A"])
 
+    def test_powder_table_arithmetic_and_published_growth_remain_separate(self):
+        # The volumes and disclosure rate reproduce the two Yili annual tables.
+        # Financial amounts in this fixture are synthetic and serve only to exercise the bridge.
+        prior, current = sample(), growing()
+        for card, sold in ((prior, "395243"), (current, "473533")):
+            card["symbol"] = "600887.SH"
+            row = card["products"][0]
+            row.update(product="奶粉及奶制品", volume=sold, volume_unit="吨")
+            del row["volume_basis"]
+        current["products"][0]["volume_yoy_pct"] = "6.18"
+        product = performance(current, prior)["products"]["奶粉及奶制品"]
+        v = product["volume"]
+        self.assertEqual((Decimal("19.81"), Decimal("6.18")), (v["raw_table_pct"], v["reported_pct"]))
+        self.assertIs(v["raw_matches_reported"], False)
+        self.assertIsNone(v["calculated_pct"])
+        self.assertIsNone(v["consistent"])
+        self.assertIn("scope_unknown", v["reasons"])
+        self.assertIn("reported_rate_differs", v["reasons"])
+        self.assertNotIn("derived_revenue_bridge", product)
+
+    def test_unit_or_scope_mismatch_cannot_certify_same_arithmetic_rate(self):
+        for field, value in (("volume_basis", "new channels"), ("volume_unit", "箱")):
+            with self.subTest(field=field):
+                c = growing()
+                c["products"][0].update({field: value, "volume_yoy_pct": "20"})
+                p = performance(c, sample())["products"]["A"]
+                self.assertIsNone(p["volume"]["calculated_pct"])
+                self.assertIsNone(p["volume"]["consistent"])
+                self.assertEqual("incomparable", p["volume"]["status"])
+                self.assertEqual("件", p["volume"]["prior_unit"])
+                self.assertEqual(Decimal("10"), p["volume"]["prior"])
+                self.assertNotIn("derived_revenue_bridge", p)
+
+    def test_volume_zero_missing_and_disclosure_only(self):
+        c, b = growing(), sample()
+        b["products"][0]["volume"] = "0"
+        c["products"][0]["volume_yoy_pct"] = "7.50"
+        v = performance(c, b)["products"]["A"]["volume"]
+        self.assertIsNone(v["calculated_pct"])
+        self.assertIn("zero_base", v["reasons"])
+        del c["products"][0]["volume"]
+        v = performance(c, b)["products"]["A"]["volume"]
+        self.assertIsNone(v["current"])
+        self.assertEqual(Decimal("7.50"), v["reported_pct"])
+
+    def test_complete_driver_fields_with_unexplained_change(self):
+        c = growing()
+        c["products"][0]["revenue_drivers"] = {"volume": "1", "price": "1", "mix": "1"}
+        result = performance(c, sample())
+        for bridge in (result["products"]["A"]["revenue_bridge"], result["main_revenue_bridge"],
+                       result["consolidated_revenue_bridge"]):
+            self.assertTrue(bridge["fields_complete"])
+            self.assertFalse(bridge["complete"])
+            self.assertEqual((Decimal(32), Decimal(3), Decimal(29)),
+                             (bridge["change"], bridge["explained"], bridge["residual"]))
+
+    def test_zero_net_residual_does_not_hide_offsetting_unexplained_products(self):
+        prior, current = sample(), growing()
+        for card, second_amount in ((prior, "40"), (current, "8")):
+            card["products"].append(dict(product="B", revenue=second_amount, cost="0"))
+            card["main"]["revenue"] = str(Decimal(card["main"]["revenue"]) + Decimal(second_amount))
+            card["consolidated"]["revenue"] = str(Decimal(card["main"]["revenue"]) + 5)
+        for row in current["products"]:
+            row["revenue_drivers"] = {"volume": "0", "price": "0", "mix": "0"}
+        result = performance(current, prior)
+        scope = result["main_revenue_bridge"]
+        self.assertEqual(Decimal(0), scope["residual"])
+        self.assertEqual({"A": Decimal(32), "B": Decimal(-32)}, scope["product_residuals"])
+        self.assertFalse(scope["complete"])
+
+    def test_new_and_removed_product_rows_reconcile_without_assumed_zero_sales(self):
+        prior, current = sample(), growing()
+        prior["products"][0]["product"] = "Prior label"
+        current["products"][0]["product"] = "Current label"
+        current["other_business"]["revenue"] = "3"
+        current["consolidated"]["revenue"] = "135"
+        result = performance(current, prior)
+        scope, group = result["main_revenue_bridge"], result["consolidated_revenue_bridge"]
+        self.assertEqual(Decimal(32), scope["residual"])
+        self.assertEqual(Decimal(30), group["residual"])
+        self.assertEqual(Decimal(-2), group["other_business_residual"])
+        self.assertEqual({"Current label": {"presence": "current_only", "scope_contribution": Decimal(132)},
+                          "Prior label": {"presence": "prior_only", "scope_contribution": Decimal(-100)}},
+                         scope["unmatched_products"])
+        self.assertIsNone(result["products"]["Current label"]["delta"])
+        self.assertFalse(scope["complete"])
+
+    def test_missing_driver_stays_missing_even_if_the_bridge_adds_up(self):
+        c = growing()
+        c["products"][0]["revenue_drivers"] = {"volume": "32"}
+        bridge = performance(c, sample())["products"]["A"]["revenue_bridge"]
+        self.assertEqual(bridge["change"], bridge["explained"])
+        self.assertEqual(Decimal(0), bridge["residual"])
+        self.assertIsNone(bridge["effects"]["mix"])
+        self.assertFalse(bridge["fields_complete"])
+        self.assertFalse(bridge["complete"])
+        c["products"][0]["revenue_drivers"].update(price="0", mix="0")
+        self.assertTrue(performance(c, sample())["main_revenue_bridge"]["complete"])
+
     def test_market_scopes_and_zero_denominators(self):
         own = obs("own_share_pct", "issuer", "15", "10")
         size = obs("market_retail_cny", "industry", "900", "1000")

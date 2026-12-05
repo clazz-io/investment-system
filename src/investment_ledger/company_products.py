@@ -172,6 +172,59 @@ def percentage(n, d):
     return round(n * 100 / d, 2) if d > 0 else None
 
 
+def compare_volume(current_row, prior_row):
+    """Compare two observations of the same product in adjacent annual reports."""
+    current = number(current_row["volume"]) if current_row.get("volume") is not None else None
+    prior = number(prior_row["volume"]) if prior_row.get("volume") is not None else None
+    unit, prior_unit = current_row.get("volume_unit"), prior_row.get("volume_unit")
+    basis, prior_basis = current_row.get("volume_basis"), prior_row.get("volume_basis")
+    disclosed = current_row.get("volume_yoy_pct")
+    reported = number(disclosed, signed=True) if disclosed is not None else None
+    reasons = []
+    if current is None or prior is None:
+        reasons.append("missing_volume")
+    if not unit or not prior_unit:
+        reasons.append("unit_unknown")
+    elif unit != prior_unit:
+        reasons.append("unit_mismatch")
+    if not basis or not prior_basis:
+        reasons.append("scope_unknown")
+    elif basis != prior_basis:
+        reasons.append("scope_mismatch")
+    if prior == 0:
+        reasons.append("zero_base")
+
+    raw = None
+    if current is not None and prior is not None and unit and unit == prior_unit:
+        raw = percentage(current - prior, prior)
+    matches = raw == reported if raw is not None and reported is not None else None
+    consistent = matches if not reasons else None
+    if matches is False:
+        reasons.append("reported_rate_differs")
+    if "unit_mismatch" in reasons or "scope_mismatch" in reasons:
+        status = "incomparable"
+    elif consistent is False:
+        status = "conflict"
+    elif reasons:
+        status = "unknown"
+    else:
+        status = "comparable"
+    return dict(
+        current=current, prior=prior, unit=unit, prior_unit=prior_unit,
+        current_basis=basis, prior_basis=prior_basis, raw_table_pct=raw,
+        reported_pct=reported, raw_matches_reported=matches,
+        calculated_pct=raw if status == "comparable" else None, consistent=consistent,
+        status=status, reasons=reasons,
+    )
+
+
+def attribution(change, effects, *, fields_complete, components_complete=True):
+    explained = sum((amount for amount in effects.values() if amount is not None), Decimal(0))
+    residual = change - explained
+    return dict(change=change, effects=effects, explained=explained, residual=residual,
+                fields_complete=fields_complete, complete=fields_complete and components_complete and residual == 0)
+
+
 def performance(current, prior):
     a, b = annual(current), annual(prior)
     if not a["reconciled"] or not b["reconciled"]:
@@ -185,6 +238,7 @@ def performance(current, prior):
         return {"status": "incomparable"}
     scope = current.get("product_scope", "main")
     previous = b["products"]
+    prior_rows = {r["product"]: r for r in prior["products"]}
     rows = {}
     for row in current["products"]:
         name = row["product"]
@@ -194,24 +248,9 @@ def performance(current, prior):
             gross_profit_share_pct=percentage(values["gross_profit"], a[scope]["gross_profit"]),
             gross_margin_pct=percentage(values["gross_profit"], values["revenue"]),
         )
-        if "volume" in row:
-            prev_row = next((r for r in prior["products"] if r["product"] == name), {})
-            v1 = number(row["volume"])
-            v0 = (
-                number(prev_row["volume"])
-                if "volume" in prev_row and prev_row["volume_unit"] == row["volume_unit"]
-                else None
-            )
-            observed = percentage(v1 - v0, v0) if v0 is not None else None
-            reported = number(row["volume_yoy_pct"], signed=True) if "volume_yoy_pct" in row else None
-            item["volume"] = dict(
-                current=v1,
-                prior=v0,
-                unit=row["volume_unit"],
-                calculated_pct=observed,
-                reported_pct=reported,
-                consistent=observed == reported if None not in (observed, reported) else None,
-            )
+        prev_row = prior_rows.get(name, {})
+        if "volume" in row or "volume" in prev_row or "volume_yoy_pct" in row:
+            item["volume"] = compare_volume(row, prev_row)
         rows[name] = item
         if name not in previous:
             item["delta"] = None
@@ -220,10 +259,8 @@ def performance(current, prior):
         item["delta"] = change
         for side, keys in DRIVERS.items():
             drivers = {k: number(v, signed=True) for k, v in row.get(side + "_drivers", {}).items()}
-            item[side + "_bridge"] = dict(
-                effects={k: drivers.get(k) for k in keys},
-                residual=change[side] - sum(drivers.values()),
-                complete=set(drivers) == set(keys),
+            item[side + "_bridge"] = attribution(
+                change[side], {k: drivers.get(k) for k in keys}, fields_complete=set(drivers) == set(keys)
             )
         rev = item["revenue_bridge"]["effects"]
         cost = item["cost_bridge"]["effects"]
@@ -245,9 +282,7 @@ def performance(current, prior):
             and volume
             and volume["prior"]
             and volume["current"]
-            and volume["consistent"] is not False
-            and row.get("volume_basis")
-            and row["volume_basis"] == prev_row.get("volume_basis")
+            and volume["status"] == "comparable"
         ):
             effect = (
                 (volume["current"] - volume["prior"]) * previous[name]["revenue"] / volume["prior"]
@@ -265,19 +300,44 @@ def performance(current, prior):
         ]
         allocated[driver] = sum(found) if found else None
     scope_change = delta(a[scope], b[scope])
-    scope_bridge = dict(
-        effects=allocated,
-        residual=scope_change["revenue"] - sum(v for v in allocated.values() if v is not None),
-    )
-    return {
+    # A new or disappearing label may be a reclassification. Its contribution to the
+    # category sum is observable, but its economic year-over-year change is unknown.
+    unmatched = {}
+    for name in sorted(rows.keys() - previous.keys()):
+        unmatched[name] = dict(presence="current_only", scope_contribution=a["products"][name]["revenue"])
+    for name in sorted(previous.keys() - rows.keys()):
+        unmatched[name] = dict(presence="prior_only", scope_contribution=-previous[name]["revenue"])
+    product_bridges = {k: r["revenue_bridge"] for k, r in rows.items() if "revenue_bridge" in r}
+    fields_complete = not unmatched and all(v["fields_complete"] for v in product_bridges.values())
+    components_complete = all(v["complete"] for v in product_bridges.values())
+    scope_bridge = attribution(scope_change["revenue"], allocated, fields_complete=fields_complete,
+                               components_complete=components_complete)
+    scope_bridge["product_residuals"] = {k: v["residual"] for k, v in product_bridges.items()}
+    scope_bridge["unmatched_products"] = unmatched
+
+    group_change = delta(a["consolidated"], b["consolidated"])
+    other_change = delta(a["other_business"], b["other_business"]) if scope == "main" else None
+    group_bridge = scope_bridge
+    if other_change is not None:
+        other = other_change["revenue"]
+        group_bridge = dict(
+            scope_bridge,
+            **attribution(group_change["revenue"], allocated, fields_complete=fields_complete and other == 0,
+                          components_complete=components_complete),
+            other_business_residual=other,
+        )
+    result = {
         "status": "comparable",
         "products": rows,
         "prior_only": sorted(previous.keys() - rows.keys()),
         "main_delta": scope_change if scope == "main" else None,
-        f"{scope}_revenue_bridge": scope_bridge,
-        "other_business_delta": delta(a["other_business"], b["other_business"]) if scope == "main" else None,
-        "consolidated_delta": delta(a["consolidated"], b["consolidated"]),
+        "consolidated_revenue_bridge": group_bridge,
+        "other_business_delta": other_change,
+        "consolidated_delta": group_change,
     }
+    if scope == "main":
+        result["main_revenue_bridge"] = scope_bridge
+    return result
 
 
 def market_evidence(cards):
@@ -328,7 +388,7 @@ def company_report(conn, symbol, as_of, period=None):
     accounts = {c["period_end"]: c for c in latest.values() if c["kind"] == "company_accounts"}
     end = period or max(accounts, default=None)
     report = dict(
-        model_version="company-products-v1",
+        model_version="company-products-v2",
         symbol=symbol,
         as_of=cutoff,
         period_end=end,
@@ -364,14 +424,10 @@ def company_report(conn, symbol, as_of, period=None):
         }
         for c in candidates
     ]
-    report["inputs_hash"] = canonical_observation_hash(
-        {
-            "model": report["model_version"],
-            "symbol": symbol,
-            "period": end,
-            "receipts": [c["receipt"] for c in candidates],
-        }
-    )
+    inputs = {"symbol": symbol, "period": end, "receipts": [c["receipt"] for c in candidates]}
+    # Valuation consumes the unchanged accounting facts; keep the original input fingerprint.
+    report["accounting_inputs_hash"] = canonical_observation_hash(dict(model="company-products-v1", **inputs))
+    report["inputs_hash"] = canonical_observation_hash(dict(model=report["model_version"], **inputs))
     current = accounts.get(end)
     if not current or current["verification_status"] != "verified":
         return report

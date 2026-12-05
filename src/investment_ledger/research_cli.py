@@ -1,6 +1,7 @@
 """CLI adapter for research using an explicitly selected local database."""
 
 from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 import json
 import os
@@ -64,6 +65,15 @@ def register(sub):
     imp.add_argument("--revision", type=int, default=0)
     imp.add_argument("--dry-run", action="store_true")
     imp.add_argument("--archive", type=Path, help="retain original bytes by SHA-256 outside Git")
+    evidence = commands.add_parser("evidence", help="find recorded company research evidence at a cutoff")
+    evidence.add_argument("--industry", choices=INDUSTRIES)
+    evidence_freeze = commands.add_parser("evidence-freeze", help="record a scoped annual company evidence card")
+    for parser in (evidence, evidence_freeze):
+        parser.add_argument("--db", required=True)
+        parser.add_argument("--as-of", required=True)
+        parser.add_argument("--segment", required=parser is evidence_freeze)
+        parser.add_argument("--symbol", required=parser is evidence_freeze)
+        parser.add_argument("--period", required=parser is evidence_freeze, help="December year-end (YYYY-MM-DD)")
     health = commands.add_parser("health")
     health.add_argument("--db", required=True)
     health.add_argument("--as-of", required=True)
@@ -71,6 +81,7 @@ def register(sub):
     report.add_argument("industry", choices=INDUSTRIES)
     report.add_argument("--segment", help="consumer segment for a scoped case report")
     report.add_argument("--symbol", help="covered company within the selected segment")
+    report.add_argument("--period", help="December year-end of the selected company report")
     report.add_argument("--db", required=True)
     report.add_argument("--as-of", required=True)
     report.add_argument("--format", choices=("json", "markdown"), default="json")
@@ -81,7 +92,7 @@ def register(sub):
     filing.add_argument("--original", type=Path, required=True)
     filing.add_argument("--revision", type=int, default=0)
     filing.add_argument("--reviewed", action="store_true")
-    for parser in (plan, sources, imp, health, report, filing, company, valuation, freeze, review, stress):
+    for parser in (plan, sources, imp, health, report, filing, company, valuation, freeze, review, stress, evidence, evidence_freeze):
         parser.add_argument("--json", action="store_true", help="JSON output (default)")
 
 
@@ -146,10 +157,21 @@ def execute(args):
         return catalog()
     if not Path(args.db).is_file():
         raise ValueError("initialize an explicit research database with ledger init --db first")
-    writable = args.research_command in ("filing", "policy-freeze") or (
+    writable = args.research_command in ("filing", "policy-freeze", "evidence-freeze") or (
         args.research_command == "ingest" and not args.dry_run
     )
     with closing((connect if writable else connect_readonly)(args.db)) as conn:
+        if args.research_command == "evidence":
+            from .app.queries.industries import company_evidence_cards
+
+            return company_evidence_cards(conn, args.as_of, industry=args.industry, segment=args.segment,
+                                          symbol=args.symbol, period=args.period)
+        if args.research_command == "evidence-freeze":
+            from .app.commands.evidence import register_company_evidence
+
+            receipt = register_company_evidence(conn, SystemClock(), segment=args.segment, symbol=args.symbol,
+                                                period=args.period, as_of=args.as_of)
+            return asdict(receipt)
         if args.research_command in ("policy-freeze", "policy-review", "policy-stress"):
             from .policy_impact import conditional_value, freeze_judgment, load_frozen, review_judgment
 
@@ -186,10 +208,10 @@ def execute(args):
             if args.scenario and not spec.get("scenario"):
                 raise ValueError("margin scenarios apply to aluminum only")
             options = {"scenario": json.loads(args.scenario.read_text())} if args.scenario else {}
-            if args.segment or args.symbol:
+            if args.segment or args.symbol or args.period:
                 if args.industry != "consumer":
                     raise ValueError("company-scoped reports currently support the consumer case")
-                options.update(segment=args.segment, symbol=args.symbol)
+                options.update(segment=args.segment, symbol=args.symbol, period=args.period)
             result = REPORTS[args.industry](conn, args.as_of, **options)
             if args.format == "markdown":
                 from .research_reports import markdown

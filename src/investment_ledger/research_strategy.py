@@ -1,6 +1,6 @@
 """Point-in-time sector → segment → covered company research mandates."""
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import json
 
 from .config_paths import CONFIG_DIR
@@ -30,15 +30,29 @@ def edition_at(as_of, editions=EDITIONS):
 INDUSTRIES = (edition_at(datetime.now(timezone.utc)) or EDITIONS[0])["industries"]
 
 
+def annual_period(period):
+    """Validate the December fiscal year ends supported by the consumer annual model."""
+    if not isinstance(period, str):
+        raise ValueError("expected December year-end in YYYY-MM-DD format")
+    end = date.fromisoformat(period)
+    if end.isoformat() != period or (end.month, end.day) != (12, 31):
+        raise ValueError("expected December year-end in YYYY-MM-DD format")
+    return period
+
+
+def company_segments(symbol, sectors):
+    return {
+        (industry_id, segment_id)
+        for industry_id, sector in sectors.items()
+        for segment_id, segment in sector["segments"].items()
+        if symbol in segment["targets"]
+    }
+
+
 def matches_company(industry, symbol, sectors):
     if not isinstance(symbol, str):
         return False
-    owners = {
-        key
-        for key, sector in sectors.items()
-        for segment in sector["segments"].values()
-        if symbol in segment["targets"]
-    }
+    owners = {key for key, _ in company_segments(symbol, sectors)}
     # Legacy grid filings were open to any mainland issuer, including those without a profile.
     return industry in owners or (industry == "grid" and not owners)
 
