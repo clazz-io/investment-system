@@ -1141,6 +1141,28 @@ def _migrate_to_latest(conn: sqlite3.Connection) -> None:
             raise
 
 
+@contextmanager
+def import_transaction(conn: sqlite3.Connection, *, manage_transaction: bool) -> Iterator[None]:
+    """Roll back a failed import without ending a caller-owned transaction."""
+    if manage_transaction:
+        with conn:
+            yield
+        return
+
+    if not conn.in_transaction:
+        raise RuntimeError("import requires an active caller transaction")
+    conn.execute("SAVEPOINT ledger_import")
+    try:
+        yield
+    except BaseException:
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO ledger_import")
+            conn.execute("RELEASE ledger_import")
+        raise
+    else:
+        conn.execute("RELEASE ledger_import")
+
+
 def connect(path: Path | str) -> sqlite3.Connection:
     db_path = Path(path)
     db_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import sqlite3
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -8,11 +9,20 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Mapping
 
-from .ids import sha256_file, stable_id
+from .ids import sha256_bytes, sha256_file, stable_id
+from .db import account_reference, import_transaction
 
 
 class ImportValidationError(ValueError):
     pass
+
+
+class FailedTradeBatch(ImportValidationError):
+    """A rejected trade import with a diagnostic row in the transaction."""
+
+    def __init__(self, batch_id: str, message: str):
+        super().__init__(message)
+        self.batch_id = batch_id
 
 
 @dataclass(frozen=True)
@@ -254,14 +264,18 @@ def _normalize_legacy(row: Mapping[str, object], row_no: int) -> NormalizedTrade
 
 
 def _parse_file(path: Path, broker: str) -> list[NormalizedTrade]:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return _parse_text(handle.read(), broker)
+
+
+def _parse_text(text: str, broker: str) -> list[NormalizedTrade]:
     if broker not in {"legacy", "gf"}:
         raise ImportValidationError(f"unsupported broker/import format: {broker}")
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ImportValidationError("CSV has no header")
-        normalizer = _normalize_legacy if broker == "legacy" else _normalize_gf
-        return [normalizer(row, row_no) for row_no, row in enumerate(reader, start=2)]
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    if reader.fieldnames is None:
+        raise ImportValidationError("CSV has no header")
+    normalizer = _normalize_legacy if broker == "legacy" else _normalize_gf
+    return [normalizer(row, row_no) for row_no, row in enumerate(reader, start=2)]
 
 
 def _ensure_account(
@@ -270,9 +284,9 @@ def _ensure_account(
     broker: str,
 ) -> None:
     conn.execute(
-        "INSERT INTO accounts(account_id, broker, account_type, base_currency, created_at) "
-        "VALUES(?, ?, 'credit', 'CNY', ?) ON CONFLICT(account_id) DO NOTHING",
-        (account_id, broker, _utc_now()),
+        "INSERT INTO accounts(account_id, broker, account_type, base_currency, created_at, account_ref) "
+        "VALUES(?, ?, 'credit', 'CNY', ?, ?) ON CONFLICT(account_id) DO NOTHING",
+        (account_id, broker, _utc_now(), account_reference(account_id)),
     )
 
 
@@ -281,7 +295,7 @@ def _record_failed_batch(
     batch_id: str,
     account_id: str,
     broker: str,
-    path: Path,
+    source_label: str,
     file_hash: str,
     error: str,
 ) -> None:
@@ -292,9 +306,8 @@ def _record_failed_batch(
         "VALUES(?, ?, ?, ?, ?, ?, 'failed', 0, 0, ?) "
         "ON CONFLICT(account_id, file_sha256) DO UPDATE SET "
         "status = 'failed', error = excluded.error",
-        (batch_id, account_id, broker, str(path), file_hash, _utc_now(), error),
+        (batch_id, account_id, broker, source_label, file_hash, _utc_now(), error),
     )
-    conn.commit()
 
 
 def import_trades(
@@ -306,8 +319,30 @@ def import_trades(
     source_path = Path(path).expanduser().resolve()
     if not source_path.is_file():
         raise ImportValidationError(f"input file does not exist: {source_path}")
-    file_hash = sha256_file(source_path)
+    try:
+        data = source_path.read_bytes()
+    except OSError:
+        raise ImportValidationError(f"unable to read input file: {source_path}") from None
+    return import_trades_bytes(
+        conn, account_id, broker, source_path.name, data, source_label=str(source_path)
+    )
+
+
+def import_trades_bytes(
+    conn: sqlite3.Connection,
+    account_id: str,
+    broker: str,
+    source_name: str,
+    data: bytes,
+    *,
+    source_label: str | None = None,
+    manage_transaction: bool = True,
+) -> ImportResult:
+    """Import trades from raw bytes. ``source_label`` defaults to an opaque
+    ``upload://`` reference so client filesystem paths never reach the ledger."""
+    file_hash = sha256_bytes(data)
     batch_id = stable_id("batch", account_id, file_hash)
+    label = source_label if source_label is not None else f"upload://{source_name}"
 
     existing = conn.execute(
         "SELECT batch_id, raw_rows, imported_rows, status, error "
@@ -323,29 +358,23 @@ def import_trades(
         )
 
     try:
-        trades = _parse_file(source_path, broker)
+        trades = _parse_bytes(data, broker)
         if not trades:
             raise ImportValidationError("CSV contains no trade rows")
-    except ImportValidationError as exc:
-        _record_failed_batch(
-            conn, batch_id, account_id, broker, source_path, file_hash, str(exc)
-        )
-        raise
-
-    try:
-        with conn:
+        with import_transaction(conn, manage_transaction=manage_transaction):
             _ensure_account(conn, account_id, broker)
             conn.execute(
                 "INSERT INTO import_batches(batch_id, account_id, broker, source_path, "
-                "file_sha256, imported_at, status, raw_rows, imported_rows) "
-                "VALUES(?, ?, ?, ?, ?, ?, 'running', ?, 0) "
+                "source_name, file_sha256, imported_at, status, raw_rows, imported_rows) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, 'running', ?, 0) "
                 "ON CONFLICT(account_id, file_sha256) DO UPDATE SET "
                 "status = 'running', raw_rows = excluded.raw_rows, imported_rows = 0, error = NULL",
                 (
                     batch_id,
                     account_id,
                     broker,
-                    str(source_path),
+                    label,
+                    source_name,
                     file_hash,
                     _utc_now(),
                     len(trades),
@@ -404,12 +433,17 @@ def import_trades(
                 (len(trades), batch_id),
             )
     except (sqlite3.Error, ImportValidationError) as exc:
-        conn.rollback()
-        _record_failed_batch(
-            conn, batch_id, account_id, broker, source_path, file_hash, str(exc)
-        )
-        if isinstance(exc, ImportValidationError):
-            raise
-        raise ImportValidationError(f"database import failed: {exc}") from exc
+        with import_transaction(conn, manage_transaction=manage_transaction):
+            _record_failed_batch(conn, batch_id, account_id, broker, label, file_hash, str(exc))
+        message = f"database import failed: {exc}" if isinstance(exc, sqlite3.Error) else str(exc)
+        raise FailedTradeBatch(batch_id, message) from exc
 
     return ImportResult(batch_id, len(trades), len(trades), False)
+
+
+def _parse_bytes(data: bytes, broker: str) -> list[NormalizedTrade]:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ImportValidationError("CSV must be UTF-8 (BOM allowed)") from None
+    return _parse_text(text, broker)

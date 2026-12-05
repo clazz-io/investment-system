@@ -9,7 +9,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
 from .ids import stable_id
 from .locks import exclusive_lock
@@ -348,17 +348,66 @@ def freeze_universe(
     watchlist_path: Path,
     max_watchlist_age_days: int,
 ) -> UniverseFreezeResult:
+    source_path = Path(watchlist_path).expanduser().resolve()
+
+    def _read() -> bytes:
+        try:
+            return source_path.read_bytes()
+        except OSError:
+            raise ValueError("unable to read UTF-8 watchlist") from None
+
+    return _freeze_universe(
+        conn,
+        account_id=account_id,
+        week_start=week_start,
+        cutoff_ts=cutoff_ts,
+        holdings_as_of=holdings_as_of,
+        watchlist_loader=_read,
+        max_watchlist_age_days=max_watchlist_age_days,
+    )
+
+
+def freeze_universe_bytes(
+    conn: sqlite3.Connection,
+    *,
+    account_id: str,
+    week_start: str,
+    cutoff_ts: str,
+    holdings_as_of: str,
+    watchlist_bytes: bytes,
+    max_watchlist_age_days: int,
+) -> UniverseFreezeResult:
+    return _freeze_universe(
+        conn,
+        account_id=account_id,
+        week_start=week_start,
+        cutoff_ts=cutoff_ts,
+        holdings_as_of=holdings_as_of,
+        watchlist_loader=lambda: watchlist_bytes,
+        max_watchlist_age_days=max_watchlist_age_days,
+    )
+
+
+def _freeze_universe(
+    conn: sqlite3.Connection,
+    *,
+    account_id: str,
+    week_start: str,
+    cutoff_ts: str,
+    holdings_as_of: str,
+    watchlist_loader: Callable[[], bytes],
+    max_watchlist_age_days: int,
+) -> UniverseFreezeResult:
     week_date = _valid_date(week_start, "week_start")
     cutoff_date = _valid_cutoff(cutoff_ts)
     _valid_date(holdings_as_of, "holdings_as_of")
     if isinstance(max_watchlist_age_days, bool) or max_watchlist_age_days < 0:
         raise ValueError("max_watchlist_age_days must be nonnegative")
-    source_path = Path(watchlist_path).expanduser().resolve()
     with exclusive_lock(_database_lock_path(conn), _LOCK_TIMEOUT_SECONDS):
         try:
-            watchlist_bytes = source_path.read_bytes()
+            watchlist_bytes = watchlist_loader()
             markdown = watchlist_bytes.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
+        except UnicodeDecodeError:
             raise ValueError("unable to read UTF-8 watchlist") from None
         updated_date = _parse_frontmatter_date(markdown)
         watch_members = _watchlist_members(markdown)

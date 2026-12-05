@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from datetime import date, datetime, timezone
@@ -213,6 +214,99 @@ class CalendarTests(AppFixture):
 
 
 class ImportCommandTests(AppFixture):
+    def reject_audit_inserts(self) -> None:
+        self.conn.execute(
+            "CREATE TEMP TRIGGER reject_audit AFTER INSERT ON audit_log "
+            "BEGIN SELECT RAISE(ABORT, 'synthetic audit failure'); END"
+        )
+
+    def assert_atomic_import(self, run, cmd, action, tables):
+        self.reject_audit_inserts()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "synthetic audit failure"):
+            run(self.conn, self.clock, self.actor, cmd)
+        self.assertFalse(self.conn.in_transaction)
+        for table in (*tables, "audit_log"):
+            self.assertEqual(0, self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], table)
+
+        self.conn.execute("DROP TRIGGER reject_audit")
+        first = run(self.conn, self.clock, self.actor, cmd)
+        second = run(self.conn, self.clock, self.actor, cmd)
+        if isinstance(first, int):
+            self.assertEqual((1, 0), (first, second))
+        else:
+            self.assertFalse(first.duplicate)
+            self.assertTrue(second.duplicate)
+            self.assertEqual(first.batch_id, second.batch_id)
+        for table in tables:
+            self.assertEqual(1, self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], table)
+        self.assertEqual([action, action], [entry["action"] for entry in audit.tail(self.conn)])
+        self.assertTrue(audit.verify(self.conn).ok)
+
+    def test_trade_audit_failure_rolls_back_and_allows_retry(self):
+        cmd = imports_commands.ImportTradesCommand("a1", "legacy", "trades.csv", TRADES_CSV.encode())
+        self.assert_atomic_import(imports_commands.import_trades, cmd, "import.trades",
+                                  ("trades", "import_batches", "accounts", "instruments"))
+
+    def test_price_audit_failure_rolls_back_and_allows_retry(self):
+        cmd = imports_commands.ImportPricesCommand("prices.csv", PRICES_CSV.encode())
+        self.assert_atomic_import(imports_commands.import_prices, cmd, "import.prices",
+                                  ("market_prices", "instruments"))
+
+    def test_classification_audit_failure_rolls_back_and_allows_retry(self):
+        cmd = imports_commands.ImportClassificationsCommand(CLASSIFICATIONS_CSV.encode())
+        self.assert_atomic_import(imports_commands.import_classifications, cmd, "import.classifications",
+                                  ("instrument_classifications", "instruments"))
+
+    def test_holdings_audit_failure_rolls_back_and_allows_retry(self):
+        data = (
+            "证券名称,证券代码,可用数量,当前数量,成本价,市值价,市值,融资负债数量,融资负债金额,市场\n"
+            "Fixture,000001,50,50,10,10,500,--,--,深圳\n"
+        )
+        cmd = imports_commands.ImportHoldingsCommand("a1", "gf", "holdings.csv", data.encode(), "2026-01-02")
+        self.assert_atomic_import(imports_commands.import_holdings, cmd, "import.holdings",
+                                  ("account_snapshots", "account_snapshot_positions",
+                                   "accounts", "instruments", "import_batches"))
+
+    def test_statement_audit_failure_rolls_back_and_allows_retry(self):
+        data = (
+            "发生日期,业务名称,证券代码,发生金额,流水号\n"
+            "2026-01-02,银行转证券,,500,SYNTHETIC-1\n"
+            "2026-01-03,红利入账,000001,10,SYNTHETIC-2\n"
+        )
+        cmd = imports_commands.ImportStatementCommand("a1", "gf", "statement.csv", data.encode())
+        self.assert_atomic_import(imports_commands.import_statement, cmd, "import.statements",
+                                  ("cash_events", "corporate_actions", "accounts", "instruments", "import_batches"))
+
+    def test_failed_trade_batch_commits_with_its_failure_audit(self):
+        self.conn.execute(
+            "CREATE TEMP TRIGGER reject_trade AFTER INSERT ON trades "
+            "BEGIN SELECT RAISE(ABORT, 'synthetic trade failure'); END"
+        )
+        cmd = imports_commands.ImportTradesCommand("a1", "legacy", "trades.csv", TRADES_CSV.encode())
+        self.reject_audit_inserts()
+        with self.assertRaisesRegex(sqlite3.IntegrityError, "synthetic audit failure"):
+            imports_commands.import_trades(self.conn, self.clock, self.actor, cmd)
+        for table in ("accounts", "import_batches", "instruments", "trades", "audit_log"):
+            self.assertEqual(0, self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], table)
+
+        self.conn.execute("DROP TRIGGER reject_audit")
+        with self.assertRaisesRegex(AppError, "synthetic trade failure") as ctx:
+            imports_commands.import_trades(self.conn, self.clock, self.actor, cmd)
+        self.assertEqual("validation_failed", ctx.exception.code)
+        self.assertFalse(self.conn.in_transaction)
+        batch = self.conn.execute("SELECT batch_id, status, imported_rows FROM import_batches").fetchone()
+        self.assertEqual(("failed", 0), (batch["status"], batch["imported_rows"]))
+        self.assertEqual(0, self.conn.execute("SELECT COUNT(*) FROM instruments").fetchone()[0])
+        self.assertEqual(0, self.conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0])
+        entry, = audit.tail(self.conn)
+        self.assertEqual(("import.trades.failed", batch["batch_id"]), (entry["action"], entry["subject_id"]))
+
+        self.conn.execute("DROP TRIGGER reject_trade")
+        retry = imports_commands.import_trades(self.conn, self.clock, self.actor, cmd)
+        self.assertFalse(retry.duplicate)
+        self.assertEqual(batch["batch_id"], retry.batch_id)
+        self.assertTrue(audit.verify(self.conn).ok)
+
     def test_import_trades_uses_logical_source_and_audits(self) -> None:
         cmd = imports_commands.ImportTradesCommand(
             account_id="a1",

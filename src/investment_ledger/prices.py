@@ -1,11 +1,18 @@
 from __future__ import annotations
 
 import csv
+import io
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+
+from .db import import_transaction
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
 @dataclass(frozen=True)
@@ -60,47 +67,59 @@ def _exchange(symbol: str) -> str:
 
 def import_prices(conn: sqlite3.Connection, path: Path | str) -> int:
     source_path = Path(path).expanduser().resolve()
+    return import_prices_bytes(conn, source_path.name, source_path.read_bytes())
+
+
+def import_prices_bytes(
+    conn: sqlite3.Connection, source_name: str, data: bytes, *,
+    known_at: str | None = None, manage_transaction: bool = True,
+) -> int:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("price CSV must be UTF-8 (BOM allowed)") from None
     inserted = 0
-    with source_path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        required = {"symbol", "date", "high", "low", "close"}
-        if reader.fieldnames is None or not required.issubset(reader.fieldnames):
-            missing = sorted(required - set(reader.fieldnames or []))
-            raise ValueError(f"price CSV missing columns: {', '.join(missing)}")
-        with conn:
-            for row_no, row in enumerate(reader, start=2):
-                symbol = _symbol(row.get("symbol"), row_no)
-                trade_date = _date(row.get("date"), row_no)
-                source = str(row.get("source") or source_path.name).strip()
-                adjustment = str(row.get("adjustment") or "").strip()
-                if not adjustment:
-                    adjustment = "qfq" if "qfq" in source.lower() else "unknown"
-                conn.execute(
-                    "INSERT INTO instruments(symbol, exchange, name, asset_type) "
-                    "VALUES(?, ?, ?, 'equity') ON CONFLICT(symbol) DO NOTHING",
-                    (symbol, _exchange(symbol), str(row.get("name") or symbol).strip()),
-                )
-                cursor = conn.execute(
-                    "INSERT INTO market_prices(symbol, trade_date, open, high, low, close, "
-                    "volume, adjustment, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT(symbol, trade_date, adjustment) DO NOTHING",
-                    (
-                        symbol,
-                        trade_date,
-                        None
-                        if str(row.get("open") or "").strip() == ""
-                        else str(_decimal(row.get("open"), "open", row_no)),
-                        str(_decimal(row.get("high"), "high", row_no)),
-                        str(_decimal(row.get("low"), "low", row_no)),
-                        str(_decimal(row.get("close"), "close", row_no)),
-                        None
-                        if str(row.get("volume") or "").strip() == ""
-                        else str(_decimal(row.get("volume"), "volume", row_no)),
-                        adjustment,
-                        source,
-                    ),
-                )
-                inserted += max(cursor.rowcount, 0)
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    required = {"symbol", "date", "high", "low", "close"}
+    if reader.fieldnames is None or not required.issubset(reader.fieldnames):
+        missing = sorted(required - set(reader.fieldnames or []))
+        raise ValueError(f"price CSV missing columns: {', '.join(missing)}")
+    ingested_at = known_at or _utc_now()
+    with import_transaction(conn, manage_transaction=manage_transaction):
+        for row_no, row in enumerate(reader, start=2):
+            symbol = _symbol(row.get("symbol"), row_no)
+            trade_date = _date(row.get("date"), row_no)
+            source = str(row.get("source") or source_name).strip()
+            adjustment = str(row.get("adjustment") or "").strip()
+            if not adjustment:
+                adjustment = "qfq" if "qfq" in source.lower() else "unknown"
+            conn.execute(
+                "INSERT INTO instruments(symbol, exchange, name, asset_type) "
+                "VALUES(?, ?, ?, 'equity') ON CONFLICT(symbol) DO NOTHING",
+                (symbol, _exchange(symbol), str(row.get("name") or symbol).strip()),
+            )
+            cursor = conn.execute(
+                "INSERT INTO market_prices(symbol, trade_date, open, high, low, close, "
+                "volume, adjustment, source, ingested_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(symbol, trade_date, adjustment) DO NOTHING",
+                (
+                    symbol,
+                    trade_date,
+                    None
+                    if str(row.get("open") or "").strip() == ""
+                    else str(_decimal(row.get("open"), "open", row_no)),
+                    str(_decimal(row.get("high"), "high", row_no)),
+                    str(_decimal(row.get("low"), "low", row_no)),
+                    str(_decimal(row.get("close"), "close", row_no)),
+                    None
+                    if str(row.get("volume") or "").strip() == ""
+                    else str(_decimal(row.get("volume"), "volume", row_no)),
+                    adjustment,
+                    source,
+                    ingested_at,
+                ),
+            )
+            inserted += max(cursor.rowcount, 0)
     return inserted
 
 

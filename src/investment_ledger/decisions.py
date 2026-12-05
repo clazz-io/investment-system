@@ -130,17 +130,6 @@ def _enum(value: object, field: str, choices: frozenset[str] | tuple[str, ...]) 
     return parsed
 
 
-def _packet(path: Path) -> tuple[dict[str, object], bytes]:
-    try:
-        raw = path.expanduser().resolve().read_bytes()
-        payload = json.loads(raw.decode("utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        raise ValueError("invalid decision packet") from None
-    if not isinstance(payload, dict):
-        raise ValueError("decision packet must be an object")
-    return payload, raw
-
-
 def _normalized_evidence(
     evidence: object, as_of_date: str, cutoff_ts: str
 ) -> tuple[list[dict[str, object]], tuple[str, ...]]:
@@ -152,7 +141,7 @@ def _normalized_evidence(
     for index, entry in enumerate(evidence):
         if not isinstance(entry, dict):
             raise ValueError(f"evidence[{index}] must be an object")
-        scope_type = _enum(entry.get("scope_type"), f"evidence[{index}].scope_type", frozenset(("account", "symbol")))
+        scope_type = _enum(entry.get("scope_type"), f"evidence[{index}].scope_type", frozenset(("account", "symbol", "sector", "market")))
         scope_id = _string(entry.get("scope_id"), f"evidence[{index}].scope_id")
         signal_type = _string(entry.get("signal_type"), f"evidence[{index}].signal_type")
         source = _string(entry.get("source"), f"evidence[{index}].source")
@@ -473,108 +462,187 @@ def _stored_batch_tracks(conn: sqlite3.Connection, batch_id: str) -> set[str]:
 
 
 def freeze_decision_packet(conn: sqlite3.Connection, packet_path: Path, received_at: str) -> DecisionFreezeResult:
+    return freeze_decision_packet_bytes(
+        conn, Path(packet_path).expanduser().resolve().read_bytes(), received_at
+    )
+
+
+def freeze_decision_packet_bytes(
+    conn: sqlite3.Connection,
+    packet_bytes: bytes,
+    received_at: str,
+    *,
+    manage_transaction: bool = True,
+    decided_by: str | None = None,
+) -> DecisionFreezeResult:
     received = _timestamp(received_at, "received_at")
     received_text = _timestamp_text(received_at, "received_at")
-    with exclusive_lock(_database_lock_path(conn), _LOCK_TIMEOUT_SECONDS):
-        packet, raw = _packet(Path(packet_path))
-        input_sha256 = sha256_bytes(raw)
-        exact = conn.execute(
-            "SELECT batch_id FROM decision_batches WHERE input_sha256 = ? ORDER BY created_at LIMIT 1",
-            (input_sha256,),
-        ).fetchone()
-        if exact is not None:
-            return _load_result(conn, exact["batch_id"], True)
-        normalized = _validate_and_normalize(packet)
-        snapshot = conn.execute("SELECT account_id FROM universe_snapshots WHERE snapshot_id = ?", (normalized["universe_snapshot_id"],)).fetchone()
-        if snapshot is None:
-            raise ValueError("unknown universe_snapshot_id")
-        if conn.execute("SELECT 1 FROM rule_versions WHERE rule_id = ?", (normalized["rule_id"],)).fetchone() is None:
-            raise ValueError("unknown rule_id")
-        eligible_symbols = {row["symbol"] for row in conn.execute(
-            "SELECT symbol FROM universe_members WHERE snapshot_id = ? AND eligible = 1", (normalized["universe_snapshot_id"],)
-        )}
-        late = received > _timestamp(normalized["execution_cutoff_ts"], "execution_cutoff_ts")
-        prepared = [_order_safety(
-            order, normalized["evidence"], normalized["evidence_ids"], eligible_symbols,
-            snapshot["account_id"], normalized["as_of_date"], late
-        ) for order in normalized["orders"]]
-        batch_status = "late" if late else "ready"
-        batch_verification = (
-            "unverified"
-            if late
-            else "verified" if all(item[3] == "verified" for item in prepared) else "unverified"
-        )
-        final = _final_output(normalized, prepared, batch_status, batch_verification)
-        output_sha256 = sha256_bytes(_canonical_json(final).encode("utf-8"))
-        batch_id = stable_id("decision_batch", output_sha256)
-        existing = conn.execute("SELECT batch_id FROM decision_batches WHERE output_sha256 = ?", (output_sha256,)).fetchone()
-        if existing is not None:
-            return _load_result(conn, existing["batch_id"], True)
-        supersedes = normalized["supersedes_batch_id"]
-        tracks = set(normalized["tracks"])
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            slots = []
-            if not late:
-                slots = conn.execute(
-                    "SELECT track, batch_id FROM decision_active_slots WHERE as_of_date = ?", (normalized["as_of_date"],)
-                ).fetchall()
-            if supersedes is not None:
-                target = conn.execute(
-                    "SELECT as_of_date, status FROM decision_batches WHERE batch_id = ?", (supersedes,)
-                ).fetchone()
-                if target is None or target["as_of_date"] != normalized["as_of_date"] or target["status"] != "ready":
-                    raise ValueError("invalid supersedes_batch_id")
-                old_tracks = _stored_batch_tracks(conn, supersedes)
-                if tracks != old_tracks:
-                    raise ValueError("replacement tracks must equal superseded batch tracks")
-                if not late and any(row["batch_id"] != supersedes and row["track"] in tracks for row in slots):
-                    raise ValueError("conflicting active decision batch")
-            elif not late and any(row["track"] in tracks for row in slots):
-                raise ValueError("conflicting active decision batch")
-            for evidence, evidence_id in zip(normalized["evidence"], normalized["evidence_ids"], strict=True):
-                conn.execute(
-                    "INSERT INTO decision_snapshots(snapshot_id, as_of_date, available_at, scope_type, scope_id, signal_type, "
-                    "payload_json, verification_status, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(snapshot_id) DO NOTHING",
-                    (evidence_id, evidence["as_of_date"], evidence["available_at"], evidence["scope_type"], evidence["scope_id"],
-                     evidence["signal_type"], _canonical_json(evidence["payload"]), evidence["verification_status"], evidence["source"]),
-                )
-            conn.execute(
-                "INSERT INTO decision_batches(batch_id, as_of_date, cutoff_ts, execution_cutoff_ts, next_session_date, "
-                "universe_snapshot_id, rule_id, intent_source, model_provider, model_id, generation_json, input_sha256, "
-                "output_sha256, schema_version, verification_status, status, supersedes_batch_id, created_at) "
-                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (batch_id, normalized["as_of_date"], normalized["cutoff_ts"], normalized["execution_cutoff_ts"],
-                 normalized["next_session_date"], normalized["universe_snapshot_id"], normalized["rule_id"], normalized["intent_source"],
-                 normalized["model_provider"], normalized["model_id"], _canonical_json(normalized["generation"]), input_sha256,
-                 output_sha256, normalized["schema_version"], batch_verification, batch_status, supersedes,
-                 received_text),
+    if manage_transaction:
+        with exclusive_lock(_database_lock_path(conn), _LOCK_TIMEOUT_SECONDS):
+            return _freeze_decision_locked(
+                conn, packet_bytes, received, received_text, True, decided_by
             )
-            for order, reasons, permission, order_status, evidence_ids in prepared:
-                decision_id = stable_id("decision", batch_id, order["track"], order["sequence_no"])
+    return _freeze_decision_locked(
+        conn, packet_bytes, received, received_text, False, decided_by
+    )
+
+
+def _freeze_decision_locked(
+    conn: sqlite3.Connection,
+    packet_bytes: bytes,
+    received: datetime,
+    received_text: str,
+    manage_transaction: bool,
+    decided_by: str | None,
+) -> DecisionFreezeResult:
+    try:
+        packet = json.loads(packet_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise ValueError("invalid decision packet") from None
+    if not isinstance(packet, dict):
+        raise ValueError("decision packet must be an object")
+    input_sha256 = sha256_bytes(packet_bytes)
+    exact = conn.execute(
+        "SELECT batch_id FROM decision_batches WHERE input_sha256 = ? ORDER BY created_at LIMIT 1",
+        (input_sha256,),
+    ).fetchone()
+    if exact is not None:
+        return _load_result(conn, exact["batch_id"], True)
+    normalized = _validate_and_normalize(packet)
+    snapshot = conn.execute("SELECT account_id FROM universe_snapshots WHERE snapshot_id = ?", (normalized["universe_snapshot_id"],)).fetchone()
+    if snapshot is None:
+        raise ValueError("unknown universe_snapshot_id")
+    if conn.execute("SELECT 1 FROM rule_versions WHERE rule_id = ?", (normalized["rule_id"],)).fetchone() is None:
+        raise ValueError("unknown rule_id")
+    eligible_symbols = {row["symbol"] for row in conn.execute(
+        "SELECT symbol FROM universe_members WHERE snapshot_id = ? AND eligible = 1", (normalized["universe_snapshot_id"],)
+    )}
+    late = received > _timestamp(normalized["execution_cutoff_ts"], "execution_cutoff_ts")
+    prepared = [_order_safety(
+        order, normalized["evidence"], normalized["evidence_ids"], eligible_symbols,
+        snapshot["account_id"], normalized["as_of_date"], late
+    ) for order in normalized["orders"]]
+    batch_status = "late" if late else "ready"
+    batch_verification = (
+        "unverified"
+        if late
+        else "verified" if all(item[3] == "verified" for item in prepared) else "unverified"
+    )
+    final = _final_output(normalized, prepared, batch_status, batch_verification)
+    output_sha256 = sha256_bytes(_canonical_json(final).encode("utf-8"))
+    batch_id = stable_id("decision_batch", output_sha256)
+    existing = conn.execute("SELECT batch_id FROM decision_batches WHERE output_sha256 = ?", (output_sha256,)).fetchone()
+    if existing is not None:
+        return _load_result(conn, existing["batch_id"], True)
+    supersedes = normalized["supersedes_batch_id"]
+    tracks = set(normalized["tracks"])
+    if manage_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    try:
+        slots = []
+        if not late:
+            slots = conn.execute(
+                "SELECT track, batch_id FROM decision_active_slots WHERE as_of_date = ?", (normalized["as_of_date"],)
+            ).fetchall()
+        if supersedes is not None:
+            target = conn.execute(
+                "SELECT as_of_date, status FROM decision_batches WHERE batch_id = ?", (supersedes,)
+            ).fetchone()
+            if target is None or target["as_of_date"] != normalized["as_of_date"] or target["status"] != "ready":
+                raise ValueError("invalid supersedes_batch_id")
+            old_tracks = _stored_batch_tracks(conn, supersedes)
+            if tracks != old_tracks:
+                raise ValueError("replacement tracks must equal superseded batch tracks")
+            if not late and any(row["batch_id"] != supersedes and row["track"] in tracks for row in slots):
+                raise ValueError("conflicting active decision batch")
+        elif not late and any(row["track"] in tracks for row in slots):
+            raise ValueError("conflicting active decision batch")
+        for evidence, evidence_id in zip(normalized["evidence"], normalized["evidence_ids"], strict=True):
+            conn.execute(
+                "INSERT INTO decision_snapshots(snapshot_id, as_of_date, available_at, scope_type, scope_id, signal_type, "
+                "payload_json, verification_status, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(snapshot_id) DO NOTHING",
+                (evidence_id, evidence["as_of_date"], evidence["available_at"], evidence["scope_type"], evidence["scope_id"],
+                 evidence["signal_type"], _canonical_json(evidence["payload"]), evidence["verification_status"], evidence["source"]),
+            )
+        conn.execute(
+            "INSERT INTO decision_batches(batch_id, as_of_date, cutoff_ts, execution_cutoff_ts, next_session_date, "
+            "universe_snapshot_id, rule_id, intent_source, model_provider, model_id, generation_json, input_sha256, "
+            "output_sha256, packet_json, schema_version, verification_status, status, supersedes_batch_id, decided_by, created_at) "
+            "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (batch_id, normalized["as_of_date"], normalized["cutoff_ts"], normalized["execution_cutoff_ts"],
+             normalized["next_session_date"], normalized["universe_snapshot_id"], normalized["rule_id"], normalized["intent_source"],
+             normalized["model_provider"], normalized["model_id"], _canonical_json(normalized["generation"]), input_sha256,
+             output_sha256, packet_bytes.decode("utf-8"), normalized["schema_version"], batch_verification, batch_status, supersedes,
+             decided_by, received_text),
+        )
+        for order, reasons, permission, order_status, evidence_ids in prepared:
+            decision_id = stable_id("decision", batch_id, order["track"], order["sequence_no"])
+            conn.execute(
+                "INSERT INTO decision_orders(decision_id, batch_id, track, sequence_no, symbol, action, trade_type, permission, "
+                "target_weight, max_weight, risk_budget_r, stress_stop_price, max_open_gap_pct, logic_invalidation, valid_from, "
+                "valid_until, reason_codes_json, evidence_snapshot_ids_json, verification_status) "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (decision_id, batch_id, order["track"], order["sequence_no"], order["symbol"], order["action"], order["trade_type"], permission,
+                 *(_decimal_text(order[key]) for key in _DECIMAL_KEYS), order["logic_invalidation"], order["valid_from"], order["valid_until"],
+                 _canonical_json(reasons), _canonical_json(evidence_ids), order_status),
+            )
+        if supersedes is not None and not late:
+            conn.execute("DELETE FROM decision_active_slots WHERE batch_id = ?", (supersedes,))
+            conn.execute("UPDATE decision_batches SET status = 'superseded' WHERE batch_id = ?", (supersedes,))
+        if not late:
+            for track in tracks:
                 conn.execute(
-                    "INSERT INTO decision_orders(decision_id, batch_id, track, sequence_no, symbol, action, trade_type, permission, "
-                    "target_weight, max_weight, risk_budget_r, stress_stop_price, max_open_gap_pct, logic_invalidation, valid_from, "
-                    "valid_until, reason_codes_json, evidence_snapshot_ids_json, verification_status) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (decision_id, batch_id, order["track"], order["sequence_no"], order["symbol"], order["action"], order["trade_type"], permission,
-                     *(_decimal_text(order[key]) for key in _DECIMAL_KEYS), order["logic_invalidation"], order["valid_from"], order["valid_until"],
-                     _canonical_json(reasons), _canonical_json(evidence_ids), order_status),
+                    "INSERT INTO decision_active_slots(as_of_date, track, batch_id) VALUES(?, ?, ?)",
+                    (normalized["as_of_date"], track, batch_id),
                 )
-            if supersedes is not None and not late:
-                conn.execute("DELETE FROM decision_active_slots WHERE batch_id = ?", (supersedes,))
-                conn.execute("UPDATE decision_batches SET status = 'superseded' WHERE batch_id = ?", (supersedes,))
-            if not late:
-                for track in tracks:
-                    conn.execute(
-                        "INSERT INTO decision_active_slots(as_of_date, track, batch_id) VALUES(?, ?, ?)",
-                        (normalized["as_of_date"], track, batch_id),
-                    )
+        if manage_transaction:
             conn.commit()
-        except Exception:
+    except Exception:
+        if manage_transaction:
             conn.rollback()
-            raise
-        return _load_result(conn, batch_id, False)
+        raise
+    return _load_result(conn, batch_id, False)
+
+
+def record_evidence_snapshot(
+    conn: sqlite3.Connection,
+    *,
+    as_of_date: str,
+    available_at: str,
+    scope_type: str,
+    scope_id: str,
+    signal_type: str,
+    payload: Mapping[str, object],
+    verification_status: str,
+    source: str,
+) -> tuple[str, bool]:
+    """Record one standalone evidence snapshot (gate reading, sector state, ...).
+
+    Returns ``(snapshot_id, created)``; re-recording identical evidence is a
+    no-op so the command can be retried safely."""
+    entry = _normalized_evidence(
+        [{
+            "as_of_date": as_of_date,
+            "available_at": available_at,
+            "scope_type": scope_type,
+            "scope_id": scope_id,
+            "signal_type": signal_type,
+            "payload": payload,
+            "verification_status": verification_status,
+            "source": source,
+        }],
+        as_of_date=_date(as_of_date, "as_of_date"),
+        cutoff_ts="9999-12-31T23:59:59+00:00",
+    )[0][0]
+    snapshot_id = stable_id("evidence", _canonical_json(entry))
+    cursor = conn.execute(
+        "INSERT INTO decision_snapshots(snapshot_id, as_of_date, available_at, scope_type, scope_id, signal_type, "
+        "payload_json, verification_status, source) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(snapshot_id) DO NOTHING",
+        (snapshot_id, entry["as_of_date"], entry["available_at"], entry["scope_type"], entry["scope_id"],
+         entry["signal_type"], _canonical_json(entry["payload"]), entry["verification_status"], entry["source"]),
+    )
+    return snapshot_id, cursor.rowcount > 0
 
 
 def _latest_snapshot_date(conn: sqlite3.Connection, account_id: str, as_of_date: str) -> str | None:

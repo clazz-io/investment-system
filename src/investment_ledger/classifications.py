@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import csv
+import io
 import sqlite3
 from pathlib import Path
 
+from .db import import_transaction
 from .ids import stable_id
 
 
@@ -41,29 +43,38 @@ def _exchange(symbol: str) -> str:
 
 def import_classifications(conn: sqlite3.Connection, path: Path | str) -> int:
     source_path = Path(path).expanduser().resolve()
-    with source_path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None or not set(FIELDS).issubset(reader.fieldnames):
-            missing = sorted(set(FIELDS) - set(reader.fieldnames or []))
-            raise ValueError(f"classification CSV missing columns: {', '.join(missing)}")
-        parsed: list[dict[str, str | None]] = []
-        for row_no, row in enumerate(reader, start=2):
-            normalized = {
-                field: (str(row.get(field) or "").strip() or None) for field in FIELDS
-            }
-            normalized["symbol"] = _symbol(row.get("symbol"), row_no)
-            if normalized["valid_from"] is None:
-                raise ValueError(f"row {row_no}: valid_from is required")
-            if normalized["verification_status"] not in {"verified", "unverified"}:
-                raise ValueError(
-                    f"row {row_no}: verification_status must be verified or unverified"
-                )
-            if normalized["source"] is None:
-                raise ValueError(f"row {row_no}: source is required")
-            parsed.append(normalized)
+    return import_classifications_bytes(conn, source_path.read_bytes())
+
+
+def import_classifications_bytes(
+    conn: sqlite3.Connection, data: bytes, *, manage_transaction: bool = True
+) -> int:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("classification CSV must be UTF-8 (BOM allowed)") from None
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    if reader.fieldnames is None or not set(FIELDS).issubset(reader.fieldnames):
+        missing = sorted(set(FIELDS) - set(reader.fieldnames or []))
+        raise ValueError(f"classification CSV missing columns: {', '.join(missing)}")
+    parsed: list[dict[str, str | None]] = []
+    for row_no, row in enumerate(reader, start=2):
+        normalized = {
+            field: (str(row.get(field) or "").strip() or None) for field in FIELDS
+        }
+        normalized["symbol"] = _symbol(row.get("symbol"), row_no)
+        if normalized["valid_from"] is None:
+            raise ValueError(f"row {row_no}: valid_from is required")
+        if normalized["verification_status"] not in {"verified", "unverified"}:
+            raise ValueError(
+                f"row {row_no}: verification_status must be verified or unverified"
+            )
+        if normalized["source"] is None:
+            raise ValueError(f"row {row_no}: source is required")
+        parsed.append(normalized)
 
     inserted = 0
-    with conn:
+    with import_transaction(conn, manage_transaction=manage_transaction):
         for row in parsed:
             symbol = str(row["symbol"])
             conn.execute(

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import json
 import sqlite3
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from .ids import sha256_bytes, stable_id
+from .db import account_reference, import_transaction
 from .models import Lot, PortfolioState, Position
 
 
@@ -97,41 +99,45 @@ def _field(row: Mapping[str, object], name: str, row_no: int) -> object:
 
 
 def _parse_gf(path: Path, broker: str) -> list[_Holding]:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return _parse_gf_text(handle.read(), broker)
+
+
+def _parse_gf_text(text: str, broker: str) -> list[_Holding]:
     if broker != "gf":
         raise ValueError(f"unsupported broker/import format: {broker}")
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ValueError("CSV has no header")
-        holdings: list[_Holding] = []
-        for row_no, row in enumerate(reader, start=2):
-            quantity = _decimal(_field(row, "当前数量", row_no), "quantity", row_no)
-            market_value = _decimal(_field(row, "市值", row_no), "market_value", row_no)
-            assert quantity is not None
-            assert market_value is not None
-            holdings.append(_Holding(
-                source_row=row_no,
-                symbol=_symbol(_field(row, "证券代码", row_no), row_no),
-                exchange=_market(_field(row, "市场", row_no), row_no),
-                name=_text(_field(row, "证券名称", row_no)),
-                available_quantity=_decimal(
-                    _field(row, "可用数量", row_no), "available_quantity", row_no, optional=True
-                ),
-                quantity=quantity,
-                average_cost=_decimal(
-                    _field(row, "成本价", row_no), "average_cost", row_no, optional=True
-                ),
-                market_price=_decimal(
-                    _field(row, "市值价", row_no), "market_price", row_no, optional=True
-                ),
-                market_value=market_value,
-                financed_quantity=_decimal(
-                    _field(row, "融资负债数量", row_no), "financed_quantity", row_no, optional=True
-                ),
-                financed_debt=_decimal(
-                    _field(row, "融资负债金额", row_no), "financed_debt", row_no, optional=True
-                ),
-            ))
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    if reader.fieldnames is None:
+        raise ValueError("CSV has no header")
+    holdings: list[_Holding] = []
+    for row_no, row in enumerate(reader, start=2):
+        quantity = _decimal(_field(row, "当前数量", row_no), "quantity", row_no)
+        market_value = _decimal(_field(row, "市值", row_no), "market_value", row_no)
+        assert quantity is not None
+        assert market_value is not None
+        holdings.append(_Holding(
+            source_row=row_no,
+            symbol=_symbol(_field(row, "证券代码", row_no), row_no),
+            exchange=_market(_field(row, "市场", row_no), row_no),
+            name=_text(_field(row, "证券名称", row_no)),
+            available_quantity=_decimal(
+                _field(row, "可用数量", row_no), "available_quantity", row_no, optional=True
+            ),
+            quantity=quantity,
+            average_cost=_decimal(
+                _field(row, "成本价", row_no), "average_cost", row_no, optional=True
+            ),
+            market_price=_decimal(
+                _field(row, "市值价", row_no), "market_price", row_no, optional=True
+            ),
+            market_value=market_value,
+            financed_quantity=_decimal(
+                _field(row, "融资负债数量", row_no), "financed_quantity", row_no, optional=True
+            ),
+            financed_debt=_decimal(
+                _field(row, "融资负债金额", row_no), "financed_debt", row_no, optional=True
+            ),
+        ))
     if not holdings:
         raise ValueError("CSV contains no holdings rows")
     return holdings
@@ -195,9 +201,9 @@ def _verification(
 
 def _ensure_account(conn: sqlite3.Connection, account_id: str, broker: str) -> None:
     conn.execute(
-        "INSERT INTO accounts(account_id, broker, account_type, base_currency, created_at) "
-        "VALUES(?, ?, 'credit', 'CNY', ?) ON CONFLICT(account_id) DO NOTHING",
-        (account_id, broker, _utc_now()),
+        "INSERT INTO accounts(account_id, broker, account_type, base_currency, created_at, account_ref) "
+        "VALUES(?, ?, 'credit', 'CNY', ?, ?) ON CONFLICT(account_id) DO NOTHING",
+        (account_id, broker, _utc_now(), account_reference(account_id)),
     )
 
 
@@ -231,7 +237,34 @@ def import_holdings(
         )
     except OSError:
         raise ValueError("unable to read holdings import input") from None
-    file_hash = _combined_input_hash(holdings_bytes, summary_bytes)
+    return import_holdings_bytes(
+        conn,
+        account_id,
+        broker,
+        source_path.name,
+        holdings_bytes,
+        as_of_date,
+        summary_bytes=summary_bytes,
+        reconciliation_tolerance=reconciliation_tolerance,
+        source_label=str(source_path),
+    )
+
+
+def import_holdings_bytes(
+    conn: sqlite3.Connection,
+    account_id: str,
+    broker: str,
+    source_name: str,
+    holdings_data: bytes,
+    as_of_date: str,
+    *,
+    summary_bytes: bytes | None = None,
+    reconciliation_tolerance: Decimal = Decimal("1.00"),
+    source_label: str | None = None,
+    manage_transaction: bool = True,
+) -> HoldingsImportResult:
+    label = source_label if source_label is not None else f"upload://{source_name}"
+    file_hash = _combined_input_hash(holdings_data, summary_bytes)
     batch_id = stable_id("batch", account_id, file_hash)
     existing = conn.execute(
         "SELECT batch_id, status FROM import_batches WHERE account_id = ? AND file_sha256 = ?",
@@ -265,19 +298,23 @@ def import_holdings(
     if conflict is not None:
         raise ValueError("conflicting holdings snapshot")
 
-    holdings = _parse_gf(source_path, broker)
+    try:
+        holdings_text = holdings_data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("holdings CSV must be UTF-8 (BOM allowed)") from None
+    holdings = _parse_gf_text(holdings_text, broker)
     summary = _parse_summary(summary_bytes)
     verification_status, reasons, fields = _verification(
         holdings, summary, reconciliation_tolerance
     )
     try:
-        with conn:
+        with import_transaction(conn, manage_transaction=manage_transaction):
             _ensure_account(conn, account_id, broker)
             conn.execute(
-                "INSERT INTO import_batches(batch_id, account_id, broker, source_path, file_sha256, "
+                "INSERT INTO import_batches(batch_id, account_id, broker, source_path, source_name, file_sha256, "
                 "imported_at, status, raw_rows, imported_rows, source_kind) "
-                "VALUES(?, ?, ?, ?, ?, ?, 'running', ?, 0, 'holdings')",
-                (batch_id, account_id, broker, str(source_path), file_hash, _utc_now(), len(holdings)),
+                "VALUES(?, ?, ?, ?, ?, ?, ?, 'running', ?, 0, 'holdings')",
+                (batch_id, account_id, broker, label, source_name, file_hash, _utc_now(), len(holdings)),
             )
             conn.execute(
                 "INSERT INTO account_snapshots(account_id, as_of_date, net_asset, cash, debt, "

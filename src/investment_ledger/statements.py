@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import io
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .ids import sha256_bytes, sha256_file, stable_id
+from .db import account_reference, import_transaction
 
 
 ZERO = Decimal("0")
@@ -150,65 +152,77 @@ def _event_key(row: Mapping[str, object], row_no: int) -> str:
 
 
 def _parse_gf(path: Path, broker: str) -> list[_StatementRow]:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        return _parse_gf_text(handle.read(), broker)
+
+
+def _parse_gf_bytes(data: bytes, broker: str) -> list[_StatementRow]:
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("statement CSV must be UTF-8 (BOM allowed)") from None
+    return _parse_gf_text(text, broker)
+
+
+def _parse_gf_text(text: str, broker: str) -> list[_StatementRow]:
     if broker != "gf":
         raise ValueError(f"unsupported broker/import format: {broker}")
-    with path.open("r", encoding="utf-8-sig", newline="") as handle:
-        reader = csv.DictReader(handle)
-        if reader.fieldnames is None:
-            raise ValueError("CSV has no header")
-        parsed: list[_StatementRow] = []
-        for row_no, row in enumerate(reader, start=2):
-            event_at = _date_time(row, row_no)
-            business = _text(_required(
-                row,
-                ("业务名称", "业务标志名称", "业务类型", "摘要"),
-                "business type",
-                row_no,
-            ))
-            category = _BUSINESS_TYPES.get(business)
-            if category is None:
-                parsed.append(_StatementRow(
-                    row_no, event_at, None, None, None, "", None, None, None,
-                    None, "ignored_business_type",
-                ))
-                continue
-            amount = _decimal(
-                _first(row, ("发生金额", "清算金额", "金额")), "amount", row_no,
-                optional=category in {"stock_dividend", "split", "account_quantity_change"},
-            )
-            raw_symbol = _first(row, ("证券代码", "股票代码"))
-            symbol = None if _text(raw_symbol) == "" else _symbol(raw_symbol, row_no)
-            quantity_delta = _decimal(
-                _first(row, ("发生数量", "成交数量", "数量")), "quantity", row_no,
-                optional=True,
-            )
-            cash_per_share = _decimal(
-                _first(row, ("每股红利", "每股派息", "每股现金红利")),
-                "cash_per_share", row_no, optional=True,
-            )
-            share_ratio = _decimal(
-                _first(row, ("送股比例", "拆分比例", "每股送股")),
-                "share_ratio", row_no, optional=True,
-            )
-            if (
-                category in {"stock_dividend", "split", "account_quantity_change"}
-                and quantity_delta is None
-                and share_ratio is None
-            ):
-                raise ValueError(f"row {row_no}: missing share change")
+    reader = csv.DictReader(io.StringIO(text, newline=""))
+    if reader.fieldnames is None:
+        raise ValueError("CSV has no header")
+    parsed: list[_StatementRow] = []
+    for row_no, row in enumerate(reader, start=2):
+        event_at = _date_time(row, row_no)
+        business = _text(_required(
+            row,
+            ("业务名称", "业务标志名称", "业务类型", "摘要"),
+            "business type",
+            row_no,
+        ))
+        category = _BUSINESS_TYPES.get(business)
+        if category is None:
             parsed.append(_StatementRow(
-                row_no,
-                event_at,
-                category,
-                amount,
-                symbol,
-                _text(_first(row, ("证券名称", "股票名称"))),
-                quantity_delta,
-                cash_per_share,
-                share_ratio,
-                _event_key(row, row_no),
-                None,
+                row_no, event_at, None, None, None, "", None, None, None,
+                None, "ignored_business_type",
             ))
+            continue
+        amount = _decimal(
+            _first(row, ("发生金额", "清算金额", "金额")), "amount", row_no,
+            optional=category in {"stock_dividend", "split", "account_quantity_change"},
+        )
+        raw_symbol = _first(row, ("证券代码", "股票代码"))
+        symbol = None if _text(raw_symbol) == "" else _symbol(raw_symbol, row_no)
+        quantity_delta = _decimal(
+            _first(row, ("发生数量", "成交数量", "数量")), "quantity", row_no,
+            optional=True,
+        )
+        cash_per_share = _decimal(
+            _first(row, ("每股红利", "每股派息", "每股现金红利")),
+            "cash_per_share", row_no, optional=True,
+        )
+        share_ratio = _decimal(
+            _first(row, ("送股比例", "拆分比例", "每股送股")),
+            "share_ratio", row_no, optional=True,
+        )
+        if (
+            category in {"stock_dividend", "split", "account_quantity_change"}
+            and quantity_delta is None
+            and share_ratio is None
+        ):
+            raise ValueError(f"row {row_no}: missing share change")
+        parsed.append(_StatementRow(
+            row_no,
+            event_at,
+            category,
+            amount,
+            symbol,
+            _text(_first(row, ("证券名称", "股票名称"))),
+            quantity_delta,
+            cash_per_share,
+            share_ratio,
+            _event_key(row, row_no),
+            None,
+        ))
     if not parsed:
         raise ValueError("CSV contains no statement rows")
     return parsed
@@ -216,9 +230,9 @@ def _parse_gf(path: Path, broker: str) -> list[_StatementRow]:
 
 def _ensure_account(conn: sqlite3.Connection, account_id: str, broker: str) -> None:
     conn.execute(
-        "INSERT INTO accounts(account_id, broker, account_type, base_currency, created_at) "
-        "VALUES(?, ?, 'credit', 'CNY', ?) ON CONFLICT(account_id) DO NOTHING",
-        (account_id, broker, _utc_now()),
+        "INSERT INTO accounts(account_id, broker, account_type, base_currency, created_at, account_ref) "
+        "VALUES(?, ?, 'credit', 'CNY', ?, ?) ON CONFLICT(account_id) DO NOTHING",
+        (account_id, broker, _utc_now(), account_reference(account_id)),
     )
 
 
@@ -327,8 +341,25 @@ def import_statement(
     source_path = Path(path).expanduser().resolve()
     if not source_path.is_file():
         raise ValueError(f"input file does not exist: {source_path}")
-    rows = _parse_gf(source_path, broker)
-    file_hash = sha256_file(source_path)
+    return import_statement_bytes(
+        conn, account_id, broker, source_path.name, source_path.read_bytes(),
+        source_label=str(source_path),
+    )
+
+
+def import_statement_bytes(
+    conn: sqlite3.Connection,
+    account_id: str,
+    broker: str,
+    source_name: str,
+    data: bytes,
+    *,
+    source_label: str | None = None,
+    manage_transaction: bool = True,
+) -> StatementImportResult:
+    label = source_label if source_label is not None else f"upload://{source_name}"
+    rows = _parse_gf_bytes(data, broker)
+    file_hash = sha256_bytes(data)
     batch_id = stable_id("batch", account_id, file_hash)
     existing = conn.execute(
         "SELECT batch_id, status, source_kind FROM import_batches WHERE account_id = ? AND file_sha256 = ?",
@@ -341,15 +372,15 @@ def import_statement(
 
     imported_rows = 0
     try:
-        with conn:
+        with import_transaction(conn, manage_transaction=manage_transaction):
             _ensure_account(conn, account_id, broker)
             conn.execute(
-                "INSERT INTO import_batches(batch_id, account_id, broker, source_path, file_sha256, "
+                "INSERT INTO import_batches(batch_id, account_id, broker, source_path, source_name, file_sha256, "
                 "imported_at, status, raw_rows, imported_rows, source_kind) "
-                "VALUES(?, ?, ?, ?, ?, ?, 'running', ?, 0, 'statement') "
+                "VALUES(?, ?, ?, ?, ?, ?, ?, 'running', ?, 0, 'statement') "
                 "ON CONFLICT(account_id, file_sha256) DO UPDATE SET status = 'running', "
                 "raw_rows = excluded.raw_rows, imported_rows = 0, error = NULL",
-                (batch_id, account_id, broker, str(source_path), file_hash, _utc_now(), len(rows)),
+                (batch_id, account_id, broker, label, source_name, file_hash, _utc_now(), len(rows)),
             )
             for row in rows:
                 if row.category is None:
