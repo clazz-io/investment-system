@@ -1,15 +1,21 @@
 """Synthetic accounting, comparability and source-vintage regressions."""
 
-from datetime import datetime, timezone
+import unittest
+from datetime import UTC, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
 
-from investment_ledger.company_products import annual, company_report, market_evidence, performance
 from investment_ledger.app.commands.grid import register_filing
 from investment_ledger.app.ports import FixedClock
-from investment_ledger.db import initialize, connect
+from investment_ledger.company_products import (
+    annual,
+    check_company_card,
+    company_report,
+    market_evidence,
+    performance,
+)
+from investment_ledger.db import connect, initialize
 from investment_ledger.ids import sha256_bytes
 from investment_ledger.research_reports import company_markdown
 
@@ -76,6 +82,57 @@ class ProductTests(unittest.TestCase):
         self.assertEqual(
             "incomparable", performance(dict(growing(), basis="parent only"), sample())["status"]
         )
+
+    def test_consolidated_products_and_disclosed_gross_profit(self):
+        a, b = growing(), sample()
+        for card in (a, b):
+            card["product_scope"] = "consolidated"
+            card["consolidated"] = card.pop("main")
+            del card["other_business"]
+            row = card["products"][0]
+            row["gross_profit"] = str(Decimal(row["revenue"]) - Decimal(row.pop("cost")))
+        self.assertIsNone(annual(a)["statement_gap"])
+        self.assertEqual(Decimal(70), annual(a)["products"]["A"]["cost"])
+        result = performance(a, b)
+        self.assertIsNone(result["main_delta"])
+        self.assertIsNone(result["other_business_delta"])
+        self.assertEqual(Decimal(32), result["consolidated_revenue_bridge"]["residual"])
+        self.assertEqual(Decimal(100), result["products"]["A"]["gross_profit_share_pct"])
+        self.assertEqual("incomparable", performance(a, sample())["status"])
+        report = {
+            "symbol": a["symbol"],
+            "as_of": "test",
+            "period_end": a["period_end"],
+            "annual": [annual(b), annual(a)],
+            "comparison": result,
+            "notes": [],
+            "gaps": [],
+            "market": [],
+            "sources": [],
+        }
+        rendered = company_markdown(report)
+        self.assertIn("产品合计减合并", rendered)
+        self.assertIn("本期合并毛利占比", rendered)
+        self.assertNotIn("主营", rendered)
+        a["consolidated"]["cost"] = "69"
+        self.assertEqual(Decimal(1), annual(a)["product_gap"]["cost"])
+        self.assertEqual("unreconciled", performance(a, b)["status"])
+
+    def test_invalid_product_scope_and_inconsistent_gross(self):
+        card = sample()
+        now = datetime(2026, 6, 1, tzinfo=UTC)
+        for scope in ("renamed", "consolidated"):
+            with self.assertRaises(ValueError):
+                check_company_card(dict(card, product_scope=scope), RAW, now)
+        card["products"][0]["gross_profit"] = "39"
+        with self.assertRaises(ValueError):
+            check_company_card(card, RAW, now)
+        card["products"][0]["gross_profit"] = "40"
+        for ending in (".pdf", "_c.pdf"):
+            card["source_url"] = (
+                "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0428/2025042800100" + ending
+            )
+            self.assertTrue(check_company_card(card, RAW, now))
 
     def test_attribution_residual_and_mixed_cost(self):
         c = growing()

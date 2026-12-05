@@ -31,6 +31,16 @@ def pair(row):
     return dict(revenue=r, cost=c, gross_profit=r - c)
 
 
+def product_amounts(row):
+    if isinstance(row, dict) and "gross_profit" in row:
+        revenue = number(row.get("revenue"), signed=True)
+        gross = number(row["gross_profit"], signed=True)
+        if "cost" in row and number(row["cost"], signed=True) != revenue - gross:
+            raise ValueError("product gross profit disagrees with revenue less cost")
+        return {"revenue": revenue, "cost": revenue - gross, "gross_profit": gross}
+    return pair(row)
+
+
 def check_company_card(card, raw, now):
     symbol = required_text(card, "symbol")
     if not re.fullmatch(r"[0-9]{6}\.(?:SZ|SH|BJ)|[0-9]{5}\.HK", symbol):
@@ -39,7 +49,7 @@ def check_company_card(card, raw, now):
     url = required_text(card, "source_url")
     pdf = re.fullmatch(r"https://static\.cninfo\.com\.cn/finalpage/(\d{4}-\d{2}-\d{2})/\d+\.pdf", url, re.I)
     hk = re.fullmatch(
-        r"https://www1?\.hkexnews\.hk/listedco/listconews/sehk/(\d{4})/(\d{4})/(\d{8})\d+_[ce]\.pdf",
+        r"https://www1?\.hkexnews\.hk/listedco/listconews/sehk/(\d{4})/(\d{4})/(\d{8})\d+(?:_[ce])?\.pdf",
         url,
         re.I,
     )
@@ -76,14 +86,21 @@ def check_company_card(card, raw, now):
     if card.get("currency") != "CNY":
         raise ValueError("annual accounts require CNY yuan")
     required_text(card, "basis")
-    for k in ("main", "other_business", "consolidated"):
-        pair(card.get(k))
+    scope = card.get("product_scope", "main")
+    if scope not in ("main", "consolidated"):
+        raise ValueError("unsupported product scope")
+    pair(card.get("consolidated"))
+    if scope == "main":
+        pair(card.get("main"))
+        pair(card.get("other_business"))
+    elif "main" in card or "other_business" in card:
+        raise ValueError("consolidated product scope cannot include a main/other split")
     rows = card.get("products")
     if not isinstance(rows, list) or not rows:
         raise ValueError("missing product rows")
     seen = set()
     for row in rows:
-        pair(row)
+        product_amounts(row)
         name = required_text(row, "product")
         if name in seen:
             raise ValueError("duplicate product")
@@ -114,11 +131,16 @@ def check_company_card(card, raw, now):
 
 
 def annual(card):
-    products = {r["product"]: pair(r) for r in card["products"]}
-    main, other, group = (pair(card[k]) for k in ("main", "other_business", "consolidated"))
-    product_gap = {k: sum(p[k] for p in products.values()) - main[k] for k in FIELDS}
-    statement_gap = {k: main[k] + other[k] - group[k] for k in FIELDS}
-    ok = not any((*product_gap.values(), *statement_gap.values()))
+    products = {r["product"]: product_amounts(r) for r in card["products"]}
+    group = pair(card["consolidated"])
+    main = other = statement_gap = None
+    target = group
+    if card.get("product_scope", "main") == "main":
+        main, other = pair(card["main"]), pair(card["other_business"])
+        target = main
+        statement_gap = {k: main[k] + other[k] - group[k] for k in FIELDS}
+    product_gap = {k: sum(p[k] for p in products.values()) - target[k] for k in FIELDS}
+    ok = not any(product_gap.values()) and not any((statement_gap or {}).values())
     return dict(
         period_end=card["period_end"],
         products=products,
@@ -145,18 +167,20 @@ def performance(current, prior):
         return {"status": "unreconciled"}
     if (
         current["symbol"] != prior["symbol"]
+        or current.get("product_scope", "main") != prior.get("product_scope", "main")
         or current["basis"] != prior["basis"]
         or int(current["period_end"][:4]) - int(prior["period_end"][:4]) != 1
     ):
         return {"status": "incomparable"}
+    scope = current.get("product_scope", "main")
     previous = b["products"]
     rows = {}
     for row in current["products"]:
         name = row["product"]
         values = a["products"][name]
         item = dict(
-            revenue_share_pct=percentage(values["revenue"], a["main"]["revenue"]),
-            gross_profit_share_pct=percentage(values["gross_profit"], a["main"]["gross_profit"]),
+            revenue_share_pct=percentage(values["revenue"], a[scope]["revenue"]),
+            gross_profit_share_pct=percentage(values["gross_profit"], a[scope]["gross_profit"]),
             gross_margin_pct=percentage(values["gross_profit"], values["revenue"]),
         )
         if "volume" in row:
@@ -229,20 +253,20 @@ def performance(current, prior):
             if "revenue_bridge" in r and r["revenue_bridge"]["effects"][driver] is not None
         ]
         allocated[driver] = sum(found) if found else None
-    main_change = delta(a["main"], b["main"])
-    main_bridge = dict(
+    scope_change = delta(a[scope], b[scope])
+    scope_bridge = dict(
         effects=allocated,
-        residual=main_change["revenue"] - sum(v for v in allocated.values() if v is not None),
+        residual=scope_change["revenue"] - sum(v for v in allocated.values() if v is not None),
     )
-    return dict(
-        status="comparable",
-        products=rows,
-        prior_only=sorted(previous.keys() - rows.keys()),
-        main_delta=main_change,
-        main_revenue_bridge=main_bridge,
-        other_business_delta=delta(a["other_business"], b["other_business"]),
-        consolidated_delta=delta(a["consolidated"], b["consolidated"]),
-    )
+    return {
+        "status": "comparable",
+        "products": rows,
+        "prior_only": sorted(previous.keys() - rows.keys()),
+        "main_delta": scope_change if scope == "main" else None,
+        f"{scope}_revenue_bridge": scope_bridge,
+        "other_business_delta": delta(a["other_business"], b["other_business"]) if scope == "main" else None,
+        "consolidated_delta": delta(a["consolidated"], b["consolidated"]),
+    }
 
 
 def market_evidence(cards):

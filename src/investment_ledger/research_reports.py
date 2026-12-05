@@ -165,21 +165,30 @@ def company_markdown(report):
             ("其他业务", a["other_business"]),
             ("合并营业收入及成本", a["consolidated"]),
         ]:
+            if r is None:
+                continue
             lines.append(f"| {name} | {yi(r['revenue'])} | {yi(r['cost'])} | {yi(r['gross_profit'])} |")
         lines.append("")
-        for name, k in [("产品合计减主营", "product_gap"), ("主营及其他业务减合并", "statement_gap")]:
+        target = "主营" if a["main"] is not None else "合并"
+        for name, k in [
+            (f"产品合计减{target}", "product_gap"),
+            ("主营及其他业务减合并", "statement_gap"),
+        ]:
             d = a[k]
+            if d is None:
+                continue
             lines.append(
                 f"- {name}的差额（元）：收入 {d['revenue']}，成本 {d['cost']}，毛利 {d['gross_profit']}。"
             )
     cmp = report["comparison"] or {}
     if cmp.get("status") == "comparable":
+        target = "主营" if cmp["main_delta"] is not None else "合并"
         lines.extend(
             [
                 "",
                 "## 各产品对变动的贡献",
                 "",
-                "| 产品 | 本期主营收入占比 | 本期主营毛利占比 | 收入增减 | 成本增减 | 毛利增减 |",
+                f"| 产品 | 本期{target}收入占比 | 本期{target}毛利占比 | 收入增减 | 成本增减 | 毛利增减 |",
                 "|---|---:|---:|---:|---:|---:|",
             ]
         )
@@ -194,6 +203,8 @@ def company_markdown(report):
             ("合并营业口径", "consolidated_delta"),
         ]:
             r = cmp[k]
+            if r is None:
+                continue
             lines.append(
                 f"| {title} | — | — | {yi(r['revenue'])} | {yi(r['cost'])} | {yi(r['gross_profit'])} |"
             )
@@ -216,10 +227,10 @@ def company_markdown(report):
             lines.append(
                 f"| {name} | {yi(x['volume'])} | {yi(x['price'])} | {yi(x['mix'])} | {rev['residual']} | {yi(y['volume'])} | {yi(y['materials_and_mix'])} | {cost['residual']} |"
             )
-        mb = cmp["main_revenue_bridge"]
+        mb = cmp.get("main_revenue_bridge") or cmp["consolidated_revenue_bridge"]
         fx = mb["effects"]
         lines.append(
-            f"| 主营合计（已披露项） | {yi(fx['volume'])} | {yi(fx['price'])} | {yi(fx['mix'])} | {mb['residual']} | — | — | — |"
+            f"| {target}合计（已披露项） | {yi(fx['volume'])} | {yi(fx['price'])} | {yi(fx['mix'])} | {mb['residual']} | — | — | — |"
         )
         lines.extend(
             [
