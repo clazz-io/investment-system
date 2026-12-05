@@ -1,0 +1,160 @@
+"""Adapters for individual public statistical releases. Reads never fetch."""
+from __future__ import annotations
+
+import calendar
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from html.parser import HTMLParser
+import re
+import unicodedata
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
+from zoneinfo import ZoneInfo
+
+MAX_BYTES = 4 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Source:
+    host: str
+    path: str
+    method: str
+    currency: str | None
+    max_age_days: int
+    cadence: str
+    basis: str
+
+
+SOURCES = {
+    "CN_NBS_AL_A00": Source("www.stats.gov.cn", r"/(?:sj/(?:zxfb|zxfbhjd)|xxgk/sjfb/zxfb2020)/\d{6}/t\d{8}_\d+\.html",
+                            "a00", "CNY", 17, "每旬，节假日可能停报", "全国流通领域批发和销售均价；税基未核证"),
+    "CN_NEA_GRID_YTD": Source("www.nea.gov.cn", r"/\d{8}/[a-f0-9]{32}/c\.html",
+                              "grid", "CNY", 65, "按公开月报，可能停列", "年初至报告月累计实际完成额，亿元"),
+    "CN_SHFE_AL_STOCK": Source("www.shfe.com.cn", r"/data/tradedata/future/stockdata/weeklystock_\d{8}/ZH/all\.html",
+                               "stock", None, 14, "交易所周报", "铝交割仓库符合交割品质库存小计，含已制仓单"),
+}
+
+
+def validate_url(source, url):
+    parts = urlsplit(url)
+    if (parts.scheme != "https" or parts.netloc != source.host or parts.query or parts.fragment
+            or not re.fullmatch(source.path, parts.path)):
+        raise ValueError("expected the official release URL for this series")
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise ValueError("redirected release; verify the canonical official URL")
+
+
+def fetch(source, url):
+    validate_url(source, url)
+    with build_opener(NoRedirect()).open(url, timeout=15) as response:
+        data = response.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("release exceeds size limit")
+    return data
+
+
+class ReleaseHTML(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.meta = {}
+        self.tables = []
+        self.stack = []
+        self.table = None
+        self.row = None
+        self.cell = None
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "meta" and attrs.get("name") in ("ArticleTitle", "PubDate"):
+            self.meta[attrs["name"]] = attrs.get("content", "")
+        elif tag == "table":
+            self.stack.append((self.table, self.row, self.cell))
+            self.table = []
+            self.tables.append(self.table)
+            self.row = self.cell = None
+        elif tag == "tr":
+            self.row = []
+        elif tag in ("td", "th") and self.row is not None:
+            self.cell = []
+
+    def handle_data(self, data):
+        if self.cell is not None:
+            self.cell.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in ("td", "th") and self.cell is not None:
+            self.row.append(unicodedata.normalize("NFKC", "".join("".join(self.cell).split())))
+            self.cell = None
+        elif tag == "tr" and self.row is not None and self.table is not None:
+            self.table.append(self.row)
+            self.row = None
+        elif tag == "table" and self.stack:
+            self.table, self.row, self.cell = self.stack.pop()
+
+
+def single(values, field):
+    if len(set(values)) != 1:
+        raise ValueError(f"missing or conflicting {field}")
+    return values[0]
+
+
+def parse_release(sid, url, data):
+    source = SOURCES[sid]
+    validate_url(source, url)
+    if len(data) > MAX_BYTES:
+        raise ValueError("release exceeds size limit")
+    page = ReleaseHTML()
+    page.feed(data.decode("utf-8-sig"))
+    page.close()
+    title = page.meta.get("ArticleTitle", "").strip()
+    rows = [row for table in page.tables for row in table]
+    published = page.meta.get("PubDate")
+    if source.method == "stock":
+        stamp = re.search(r"weeklystock_(\d{8})", url)[1]
+        end = datetime.strptime(stamp, "%Y%m%d").date()
+        if not any(row and row[0].startswith(end.isoformat()) for row in rows):
+            raise ValueError("weekly stock report date mismatch")
+        start = end
+        values = []
+        for table in page.tables:
+            if ["铝", "单位:吨"] not in table:
+                continue
+            if (["地区", "仓库", "上周库存", "本周库存", "库存增减", "可用库容量"] not in table or
+                    ["小计", "期货", "小计", "期货", "小计", "期货", "上周", "本周", "增减"] not in table):
+                raise ValueError("unexpected inventory columns")
+            values.extend(r[3] for r in table if len(r) == 10 and r[0] == "总计")
+        title = f"上海期货交易所库存周报 {end}"
+    elif source.method == "a00":
+        m = re.fullmatch(r"(\d{4})年(\d{1,2})月([上中下])旬流通领域重要生产资料市场价格变动情况", title)
+        if not m:
+            raise ValueError("unexpected NBS release title")
+        year, month = int(m[1]), int(m[2])
+        first, last = {"上": (1, 10), "中": (11, 20), "下": (21, calendar.monthrange(year, month)[1])}[m[3]]
+        start, end = date(year, month, first), date(year, month, last)
+        values = [r[2] for t in page.tables if any(h[:3] == ["产品名称","单位","本期价格(元)"] for h in t)
+                  for r in t if len(r) == 5 and r[:2] == ["铝锭(A00)", "吨"]]
+    else:
+        m = re.fullmatch(r"国家能源局发布(\d{4})年1[-—至](\d{1,2})月份全国电力(?:工业)?统计数据", title)
+        if not m:
+            raise ValueError("unexpected NEA release title")
+        year, month = int(m[1]), int(m[2])
+        start, end = date(year, 1, 1), date(year, month, calendar.monthrange(year, month)[1])
+        values = [r[2] for t in page.tables if any(h[:3] == ["指标名称", "单位", f"1-{month}月累计"] for h in t)
+                  for r in t if len(r) == 4 and r[:2] == ["电网工程投资完成", "亿元"]]
+    value = single(values, "official value or unit")
+    if not re.fullmatch(r"\d+(?:\.\d+)?", value) or Decimal(value) < 0:
+        raise ValueError("invalid official value")
+    published_at = None
+    if published:
+        instant = datetime.fromisoformat(published.replace("/", "-"))
+        if instant.tzinfo or " " not in published or instant.date() < end:
+            raise ValueError("invalid official publication timestamp")
+        published_at = instant.replace(tzinfo=ZoneInfo("Asia/Shanghai")).isoformat()
+    elif source.method != "stock":
+        raise ValueError("missing publication timestamp")
+    return dict(period_start=str(start), period_end=str(end), value=value, title=title,
+                published_at=published_at)

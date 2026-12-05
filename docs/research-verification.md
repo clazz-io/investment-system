@@ -22,3 +22,20 @@ GitHub main 与手册基线均为 `48df887bac97cc90b98eac26d061ce9ac2b058a5`。�
 - 上期所周报可按品种核对“本周库存小计”及仓单，口径不同。用于个人研究，仓库只提交合成 fixture 与原文链接。嘉峪关工信局旬报中氧化铝标注“月均价”，不能按同旬成本计算。SMM/LME 再分发许可未经核实，未接付费服务。[上期所周报](https://www.shfe.com.cn/data/tradedata/future/stockdata/weeklystock_20261113/ZH/all.html) · [上期所规则](https://edu.shfe.com.cn/TradingAssistant/RulesIntroduction/518.html) · [工信局旬报](https://www.jyg.gov.cn/gxj/ztzl/gyyxyfz/art/2026/art_9d91f230ee8445c083e4744e654d4836.html)
 
 下一阶段按 M1 来源与点时观测、M2 铝研究验收、M3 电网设备顺序推进。旧架构审查中的 269 项测试和 schema v2 属于历史记录。
+
+## M1 官方数据基座
+
+schema 保持 v5。每个官方文件的提取结果、URL、原始 SHA-256、单位与版本写入 documents；观测与审计在同一 write_unit 提交。统计发布日期、实际取得时间与首次录入时间分开；历史补录在本次接收之前不可见。库存周报没有可核证的发布时间，研究回执保留 null；旧宏观表的必填发布时间使用保守接收上界，观测标记 unverified。研究端仍可展示接收后已核对的库存。新序列保持独立 ID。相同发布事件 ID 的内容冲突现会拒绝并回滚。
+
+2026-12-04（美国太平洋时间）从官方页面实际解析 11 条，A00 旬价 5 条（2026-10-20 至 11-30），铝周库存 4 条（11-13 至 12-04），电网工程投资累计 2 条（2025-06 和 09）。2026 年 1–9 月能源局表未检出该项，记录失败。原文留在本地输出目录，Git 中只有合成测试与代码。对静态 HTML 的重复导入验证为零新增。健康 CLI 提供最后尝试、最后成功、数据期、复核期限与冲突。复核期限为工程新鲜度假设，法定发布日期以原文为准。
+
+复现时安装项目后创建新研究库。网络导入每次读取一篇显式指定的官方公告，默认 JSON；可选 --archive 保存原文，--file 离线导入，默认 unverified，核对官方原文后可传 --reviewed。--dry-run 只读检查，--revision 按序追加。相同版本的文件发生变化时，先人工复核。服务没有后台定时任务。
+
+```sh
+ledger init --db research.sqlite3
+ledger research sources
+ledger research ingest --db research.sqlite3 --series CN_NBS_AL_A00 --url https://www.stats.gov.cn/sj/zxfb/202612/t20261203_1966001.html --archive originals
+ledger research health --db research.sqlite3 --as-of 2026-12-05
+```
+
+M1 的 Web 完整套件 432 通过，零失败、零跳过；合成 demo 通过。新增回归包括修订可见性、晚到数据、重复与冲突、异常单位和时间、断网、发布事件回滚。解析格式变化需要维护适配器；发布日程未知时不会声称来源尚未发布。

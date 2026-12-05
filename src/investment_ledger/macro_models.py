@@ -17,7 +17,7 @@ SUPPORTED_CATEGORIES = frozenset({
 SUPPORTED_FREQUENCIES = frozenset({"D", "W", "M", "Q", "E"})
 SUPPORTED_UNITS = frozenset({
     "percent", "bp", "index", "ratio", "usd", "cny", "shares", "count",
-    "usd_per_barrel", "usd_per_ton", "usd_per_ounce",
+    "cny_per_ton", "cny_100m", "ton", "usd_per_barrel", "usd_per_ton", "usd_per_ounce",
 })
 SUPPORTED_SEASONAL_ADJUSTMENTS = frozenset({"SA", "NSA", "NA"})
 SUPPORTED_REVISION_POLICIES = frozenset({"none", "occasional", "regular"})

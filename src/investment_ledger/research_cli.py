@@ -1,0 +1,71 @@
+"""CLI adapter for research using an explicitly selected local database."""
+from contextlib import closing
+from pathlib import Path
+
+from .app.commands.research import import_release, record_failure
+from .app.ports import SystemClock
+from .app.queries.research import catalog, source_health
+from .app.uow import connect_readonly
+from .db import connect
+from .ids import sha256_bytes
+from .research_sources import MAX_BYTES, SOURCES, fetch, validate_url
+
+
+def register(sub):
+    commands = sub.add_parser("research").add_subparsers(dest="research_command", required=True)
+    sources = commands.add_parser("sources")
+    imp = commands.add_parser("ingest")
+    imp.add_argument("--db", required=True)
+    imp.add_argument("--series", choices=SOURCES, required=True)
+    imp.add_argument("--url", required=True)
+    imp.add_argument("--file", type=Path, help="import a locally saved official HTML file")
+    imp.add_argument("--reviewed", action="store_true", help="local file independently checked against the official release")
+    imp.add_argument("--revision", type=int, default=0)
+    imp.add_argument("--dry-run", action="store_true")
+    imp.add_argument("--archive", type=Path, help="retain original bytes by SHA-256 outside Git")
+    health = commands.add_parser("health")
+    health.add_argument("--db", required=True)
+    health.add_argument("--as-of", required=True)
+    for parser in (sources, imp, health):
+        parser.add_argument("--json", action="store_true", help="JSON output (default)")
+
+
+def ingest(conn, args, clock):
+    sid, url = args.series, args.url
+    validate_url(SOURCES[sid], url)
+    data = None
+    try:
+        if args.file:
+            with args.file.open("rb") as stream:
+                data = stream.read(MAX_BYTES + 1)
+        else:
+            data = fetch(SOURCES[sid], url)
+        if len(data) > MAX_BYTES:
+            raise ValueError("release exceeds size limit")
+        if args.archive and not args.dry_run:
+            args.archive.mkdir(parents=True, exist_ok=True)
+            target = args.archive / (sha256_bytes(data) + ".html")
+            try:
+                with target.open("xb") as stream:
+                    stream.write(data)
+            except FileExistsError:
+                if target.read_bytes() != data:
+                    raise ValueError("archived content differs from its digest")
+        return import_release(conn, clock, sid, url, data, revision=args.revision,
+                              verified=not args.file or args.reviewed, dry_run=args.dry_run, network=not args.file)
+    except (ValueError, OSError) as exc:
+        if not args.dry_run:
+            record_failure(conn, clock, sid, url, exc, sha256_bytes(data) if data else None)
+        raise
+
+
+def execute(args):
+    if args.research_command == "sources":
+        return catalog()
+    if not Path(args.db).is_file():
+        raise ValueError("initialize an explicit research database with ledger init --db first")
+    writable = args.research_command == "ingest" and not args.dry_run
+    with closing((connect if writable else connect_readonly)(args.db)) as conn:
+        if args.research_command == "ingest":
+            return ingest(conn, args, SystemClock())
+        return [source_health(conn, sid, args.as_of) for sid in SOURCES]

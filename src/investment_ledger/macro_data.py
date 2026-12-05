@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date, datetime, time, timezone
 from decimal import Decimal, InvalidOperation
@@ -215,6 +216,8 @@ def ingest_observations(
     series_id: str,
     records: Iterable[Mapping[str, object]],
     request_id: str | None = None,
+    *,
+    manage_transaction: bool = True,
 ) -> IngestResult:
     """Validate and append immutable observations, atomically with audit."""
     try:
@@ -227,7 +230,9 @@ def ingest_observations(
         batch_hash = _batch_hash(normalized)
         inserted_ids: list[str] = []
         duplicates = 0
-        with write_unit(conn):
+        if not manage_transaction and not conn.in_transaction:
+            raise ValueError("caller must hold a write transaction")
+        with write_unit(conn) if manage_transaction else nullcontext():
             _ensure_series(conn, definition)
             for item in normalized:
                 existing = conn.execute(
@@ -403,13 +408,15 @@ def ingest_releases(
             _ensure_series(conn, definition)
             for item in normalized:
                 existing = conn.execute(
-                    "SELECT release_id FROM analysis_releases WHERE release_id = ?",
+                    "SELECT content_sha256 FROM analysis_releases WHERE release_id = ?",
                     (item["release_id"],),
                 ).fetchone()
+                content_hash = canonical_observation_hash(item)
                 if existing is not None:
+                    if existing["content_sha256"] != content_hash:
+                        raise _validation("immutable release conflict for release_id", release_id=item["release_id"])
                     duplicates += 1
                     continue
-                content_hash = canonical_observation_hash(item)
                 conn.execute(
                     "INSERT INTO analysis_releases(release_id, series_id, period_end, scheduled_at, "
                     "actual_at, importance, consensus, actual, surprise, known_at, status, "

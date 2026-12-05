@@ -225,6 +225,9 @@ def _parser() -> argparse.ArgumentParser:
     industry_profile.add_argument("--config")
     industry_profile.add_argument("--json", action="store_true")
 
+    from . import research_cli
+    research_cli.register(sub)
+
     macro = sub.add_parser("macro", help="read-only macro analysis projections")
     macro_sub = macro.add_subparsers(dest="macro_command", required=True)
     macro_list = macro_sub.add_parser("list")
@@ -658,6 +661,15 @@ def _execute(args: argparse.Namespace) -> None:
             f"(bootstrap token file: {db_path.parent / 'web-token'})"
         )
         uvicorn.run(app, host=args.host, port=args.port, workers=1, log_level="warning")
+        return
+
+    if args.command == "research":
+        from .research_cli import execute
+        try:
+            _print_json(execute(args))
+        except (ValueError, OSError, AppError) as exc:
+            _print_json({"status": "error", "reason": str(exc)})
+            raise SystemExit(1) from exc
         return
 
     if args.command == "industry-profile":
