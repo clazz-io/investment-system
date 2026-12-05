@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import HTTPException, Request
 
+from ..app.uow import connect_readonly
 from .security import CSRF_COOKIE, SESSION_COOKIE, SessionManager
 
 
@@ -27,11 +28,7 @@ class DatabasePool:
         self._db_path = db_path
 
     def connect(self) -> sqlite3.Connection:
-        path = self._db_path.expanduser().resolve()
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA query_only = ON")
-        conn.execute("PRAGMA busy_timeout = 5000")
+        conn = connect_readonly(self._db_path)
         conn.execute("BEGIN")  # Keep all fields in this request on one committed snapshot.
         return conn
 

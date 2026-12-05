@@ -144,10 +144,10 @@ class MacroFeatureFixture(unittest.TestCase):
             self.conn, "GLOBAL_RATES_COMPOSITE", "2026-10-20", "2026-10-21"
         )
         self.assertEqual("ready", composite.status)
-        self.assertEqual("20.0", composite.value)
-        self.assertEqual("20.0", str(sum(
-            (Decimal(value) for value in composite.contributions.values()), Decimal("0")
-        )))
+        # Spread history is [2, 10, 20]. Population z for 20 = 28 / sqrt(488).
+        expected = Decimal(28) / Decimal(488).sqrt()
+        self.assertAlmostEqual(expected, Decimal(composite.value), places=24)
+        self.assertEqual(Decimal(composite.value), Decimal(composite.contributions["US_10Y_2S10S"]))
         row = self.conn.execute(
             "SELECT status, inputs_hash, missing_json FROM analysis_features "
             "WHERE feature_id = 'US_10Y_2S10S' AND as_of = '2026-10-20'"

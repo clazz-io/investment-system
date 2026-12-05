@@ -50,15 +50,16 @@
 
 <section class="card" aria-label="持仓">
   <h2>持仓</h2>
-  <p>查询日 {{ dashboard.as_of }} · 起始快照 {{ dashboard.account.snapshot_date if dashboard.account else '—' }}</p>
+  <p>查询日 {{ dashboard.as_of }} · 起始快照 {{ (dashboard.account.snapshot_date if dashboard.account else none) or '—' }}</p>
   {% if dashboard.holdings_status == 'retrospective' %}<p>快照在查询截止后登记，仅供事后核对。</p>{% endif %}
   {% if dashboard.holdings_status == 'rebuilt' %}<p>已按账本重建，本期交易覆盖待快照核对。</p>{% endif %}
   {% if dashboard.positions %}
+  {% if dashboard.positions[0].weight_status != 'ok' %}<p>权重不可计算：{{ {'incomplete_prices': '部分持仓缺少有效行情', 'unknown_balance': '账户余额未核实', 'nonpositive_nav': '净资产小于或等于零'}[dashboard.positions[0].weight_status] }}。</p>{% endif %}
   <table class="table">
     <thead><tr>
       <th scope="col">代码</th><th scope="col">名称</th><th scope="col" class="num">数量</th>
       <th scope="col" class="num">成本</th><th scope="col" class="num">现价</th>
-      <th scope="col" class="num">市值</th><th scope="col" class="num">权重</th><th scope="col">状态</th>
+      <th scope="col" class="num">市值</th><th scope="col" class="num">权重</th><th scope="col">行情与分类</th>
     </tr></thead>
     <tbody>
     {% for row in dashboard.positions %}
@@ -70,8 +71,9 @@
         <td class="num">{{ row.market_value or '—' }}</td>
         <td class="num">{% if row.weight %}{{ row.weight }}{% else %}—{% endif %}</td>
         <td>
+          行情日 {{ row.price_date or '—' }}
           {% if row.price_status == 'missing' %}<span class="badge badge-missing">缺行情</span>
-          {% elif row.price_status == 'stale' %}<span class="badge badge-warn">行情滞后 {{ row.price_date }}</span>
+          {% elif row.price_status == 'stale' %}<span class="badge badge-warn">行情滞后</span>
           {% else %}<span class="badge badge-ok">行情 OK</span>{% endif %}
           {% if row.classification_status != 'verified' %}<span class="badge badge-warn">分类{{ {'unverified': '未核实', 'missing': '缺失', 'expired': '过期'}[row.classification_status] }}</span>{% endif %}
         </td>

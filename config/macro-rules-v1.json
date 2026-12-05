@@ -56,7 +56,8 @@
         {"feature_id": "US_10Y_REAL_YIELD_FEATURE", "weight": "0"}
       ],
       "missing_policy": "fail",
-      "version": "1"
+      "standardization_window": "all_visible_common_periods",
+      "version": "2"
     },
     {
       "composite_id": "GLOBAL_RATES_COMPOSITE_RENORM",
@@ -67,7 +68,8 @@
         {"feature_id": "US_HY_OAS_LEVEL", "weight": "1"}
       ],
       "missing_policy": "renormalize",
-      "version": "1"
+      "standardization_window": "all_visible_common_periods",
+      "version": "2"
     },
     {
       "composite_id": "GLOBAL_RATES_COMPOSITE_FAIL",
@@ -78,7 +80,8 @@
         {"feature_id": "US_HY_OAS_LEVEL", "weight": "1"}
       ],
       "missing_policy": "fail",
-      "version": "1"
+      "standardization_window": "all_visible_common_periods",
+      "version": "2"
     }
   ],
   "states": {

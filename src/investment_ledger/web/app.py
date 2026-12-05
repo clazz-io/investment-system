@@ -163,7 +163,7 @@ def create_app(
                 conn.execute("SELECT 1")
             finally:
                 conn.close()
-        except sqlite3.Error:
+        except (OSError, sqlite3.Error):
             db_ok = False
         return {
             "status": "ok" if db_ok else "error",

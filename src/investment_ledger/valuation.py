@@ -281,6 +281,14 @@ def project(products, card, p):
     return discounted_value(years, explicit, discounted_years, ebit - operating_tax, bridge, shares, p)
 
 
+def ordinary_share_value(enterprise_value, equity_adjustments, shares):
+    residual = enterprise_value + equity_adjustments
+    if enterprise_value <= 0 or residual <= 0:
+        return dict(cny_per_share=None, valuation_status="distress_valuation_required",
+                    equity_bridge_residual_cny=residual)
+    return {"cny_per_share": residual / shares}
+
+
 def discounted_value(years, explicit, discounted_years, operating_profit_after_tax, bridge, shares, p):
     growth = p["terminal_growth"]
     nopat = operating_profit_after_tax * (1 + growth)
@@ -289,9 +297,8 @@ def discounted_value(years, explicit, discounted_years, operating_profit_after_t
         raise ValueError("terminal cash flow requires a sustainable profitable steady state")
     terminal_pv = terminal_fcff / (p["wacc"] - growth) / (1 + p["wacc"]) ** discounted_years
     ev = explicit + terminal_pv
-    if ev <= 0:
-        raise ValueError("nonpositive enterprise value requires a distress valuation")
-    equity = ev + sum(bridge.values())
+    adjustments = sum(bridge.values())
+    equity = ordinary_share_value(ev, adjustments, shares)
     # Stress the transition into perpetuity by carrying the final explicit cash conversion forward.
     continuation_fcff = years[-1]["fcff"] * (1 + growth)
     continuation_pv = continuation_fcff / (p["wacc"] - growth) / (1 + p["wacc"]) ** discounted_years
@@ -300,15 +307,15 @@ def discounted_value(years, explicit, discounted_years, operating_profit_after_t
         pv_explicit=explicit,
         terminal_fcff=terminal_fcff,
         pv_terminal=terminal_pv,
-        terminal_ev_fraction=terminal_pv / ev,
+        terminal_ev_fraction=terminal_pv / ev if ev > 0 else None,
         enterprise_value=ev,
         equity_bridge=bridge,
-        parent_equity_value=equity,
+        parent_equity_value=ev + adjustments if equity["cny_per_share"] is not None else None,
         shares_outstanding=shares,
-        cny_per_share=equity / shares,
+        **equity,
         terminal_continuation={
             "next_fcff": continuation_fcff,
-            "cny_per_share": (explicit + continuation_pv + sum(bridge.values())) / shares,
+            **ordinary_share_value(explicit + continuation_pv, adjustments, shares),
         },
     )
 
@@ -325,14 +332,21 @@ def factor_sweep(products, card, base, unit_value, steps, validate, forecast, pr
     for driver, product, step in factors:
         moves, excluded = {}, {}
         for direction, sign in (("down", -1), ("up", 1)):
+            if unit_value is None:
+                moves[direction] = None
+                excluded[direction] = "base scenario requires distress valuation"
+                continue
             params = deepcopy(base)
             values = params if product is None else params["products"][product]
             values[driver] += step * sign
             try:
                 raw = json.loads(json.dumps(params, default=str))
-                moves[direction] = (
-                    forecast(products, card, validate(raw, products))["cny_per_share"] - unit_value
-                )
+                scenario = forecast(products, card, validate(raw, products))
+                if scenario["cny_per_share"] is None:
+                    moves[direction] = None
+                    excluded[direction] = "perturbed scenario requires distress valuation"
+                else:
+                    moves[direction] = scenario["cny_per_share"] - unit_value
             except ValueError as exc:
                 moves[direction] = None
                 excluded[direction] = str(exc)

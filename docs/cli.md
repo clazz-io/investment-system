@@ -379,8 +379,8 @@ ledger web --db "$LEDGER_DB" --host 127.0.0.1 --port 8787
   `accounts/{ref}/positions`、`accounts/{ref}/risk`、`validation`、`audit`、
   `audit/verify`，以及只读宏观的 `macro/series`、`macro/series/{id}`、`macro/state`、
   `macro/transmission`、`macro/scenarios`；`{ref}` 是 `acc_<hash8>` 不透明引用，不是券商账号。
-- `--demo-db` 在每页顶部固定显示 SYNTHETIC 横幅；`--read-only` 预留给后续写入口的
-  只读部署。`/healthz` 无需登录，供运维探活。
+- `--read-only` 以只读连接打开现有账本并校验表及版本。文件缺失或结构不兼容时启动失败，需要新库或迁移时使用 `ledger init --db` 并指定路径。Web 登录令牌和会话密钥仍按鉴权流程管理。
+- `--demo-db` 在每页顶部显示 SYNTHETIC 横幅，可与 `--read-only` 同时使用。`/healthz` 无需登录，供运维探活。
 - 远程访问推荐 Tailscale/WireGuard 或 SSH 隧道 + 反代 TLS，参见
   [Web 端设计](web-design.md) §12。
 

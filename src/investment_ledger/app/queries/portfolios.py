@@ -17,7 +17,7 @@ from ...models import PortfolioState, Position
 from ...operations import rebuild_actual_state
 from ..calendar import register_utc_clock, utc_instant
 from ...cockpit_history import SHANGHAI, active_rule_id_at, end_of_day, next_midnight
-from ...risk import Rules, evaluate_portfolio
+from ...risk import Rules, evaluate_portfolio, mark_portfolio
 from .health import _reference_trading_day
 
 
@@ -31,6 +31,7 @@ class PositionRow:
     price_date: str | None
     market_value: Decimal | None
     weight: Decimal | None
+    weight_status: str  # ok | incomplete_prices | unknown_balance | nonpositive_nav
     price_status: str  # ok | stale | missing
     classification_status: str  # verified | unverified | missing | expired
 
@@ -194,21 +195,16 @@ def positions(
     loaded = holdings or holdings_at(conn, account_id, as_of)
     snapshot_date = loaded.snapshot_date
     reference_day = _reference_trading_day(conn, as_of)
-    nav = None
     rows: list[PositionRow] = []
     quotes, classifications = replay.market_inputs_at(conn, as_of.isoformat(), tuple(loaded.positions), end_of_day(as_of))
-    prices = {symbol: (row["trade_date"], Decimal(row["close"])) for symbol, row in quotes.items()}
-    market_values = {
-        symbol: loaded.positions[symbol].quantity * prices[symbol][1]
-        for symbol in prices
-        if symbol in loaded.positions
-    }
-    total = sum(market_values.values(), start=Decimal("0"))
-    if loaded.state is not None and len(market_values) == len(loaded.positions):
-        cash = loaded.state.cash
-        nav = cash + total - loaded.state.debt
+    prices = {symbol: Decimal(row["close"]) for symbol, row in quotes.items()}
+    marks = mark_portfolio(
+        loaded.positions, prices, cash=loaded.state.cash if loaded.state else None,
+        debt=loaded.state.debt if loaded.state else None,
+    )
     for symbol, position in sorted(loaded.positions.items()):
-        price_date, price = prices.get(symbol, (None, None))
+        price_date = quotes[symbol]["trade_date"] if symbol in quotes else None
+        price = prices[symbol] if symbol in marks.values else None
         if price is None:
             price_status = "missing"
         elif date.fromisoformat(price_date) < reference_day:
@@ -222,7 +218,6 @@ def positions(
             classification_status = "unverified"
         else:
             classification_status = "verified"
-        market_value = market_values.get(symbol)
         rows.append(PositionRow(
             symbol=symbol,
             name=position.name,
@@ -230,8 +225,9 @@ def positions(
             average_cost=position.average_cost,
             market_price=price,
             price_date=price_date,
-            market_value=market_value,
-            weight=None if (market_value is None or not nav) else market_value / nav,
+            market_value=marks.values.get(symbol),
+            weight=marks.weights.get(symbol),
+            weight_status=marks.weight_status,
             price_status=price_status,
             classification_status=classification_status,
         ))

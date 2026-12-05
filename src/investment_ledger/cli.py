@@ -632,6 +632,7 @@ def _execute(args: argparse.Namespace) -> None:
 
     if args.command == "web":
         from .web.app import create_app
+        from .web.deps import DatabasePool
         from .web.security import TokenFile
 
         if args.host not in {"127.0.0.1", "localhost", "::1"} and not args.allow_remote:
@@ -639,9 +640,10 @@ def _execute(args: argparse.Namespace) -> None:
                 "binding a non-loopback host requires --allow-remote and a TLS reverse proxy"
             )
         db_path = Path(args.db).expanduser().resolve()
-        startup = connect(args.db)
+        startup = DatabasePool(db_path).connect() if args.read_only else connect(db_path)
         try:
-            initialize(startup)
+            if not args.read_only:
+                initialize(startup)
             problems = validate_schema(startup)
             if problems:
                 raise ValueError(

@@ -7,7 +7,7 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Mapping
 
-from .models import ZERO, PortfolioState, TradeEvent
+from .models import ZERO, PortfolioState, Position, TradeEvent
 
 
 @dataclass(frozen=True)
@@ -199,18 +199,43 @@ def load_rules(path: Path | str) -> Rules:
 
 
 def _market_values(
-    state: PortfolioState,
+    positions: Mapping[str, Position],
     prices: Mapping[str, Decimal],
 ) -> tuple[dict[str, Decimal], tuple[str, ...]]:
     values: dict[str, Decimal] = {}
     missing: list[str] = []
-    for symbol, position in state.positions.items():
+    for symbol, position in positions.items():
         price = prices.get(symbol)
-        if price is None or price <= ZERO:
+        if price is None or not price.is_finite() or price <= ZERO:
             missing.append(symbol)
             continue
         values[symbol] = position.quantity * price
     return values, tuple(sorted(missing))
+
+
+@dataclass(frozen=True)
+class PortfolioMarks:
+    values: Mapping[str, Decimal]
+    missing_prices: tuple[str, ...]
+    net_asset: Decimal | None
+    weights: Mapping[str, Decimal]
+    weight_status: str
+
+
+def mark_portfolio(
+    positions: Mapping[str, Position], prices: Mapping[str, Decimal], *,
+    cash: Decimal | None, debt: Decimal | None,
+) -> PortfolioMarks:
+    """Mark observable holdings. Weights additionally require a complete, positive NAV."""
+    values, missing = _market_values(positions, prices)
+    if missing:
+        return PortfolioMarks(values, missing, None, {}, "incomplete_prices")
+    if cash is None or debt is None:
+        return PortfolioMarks(values, (), None, {}, "unknown_balance")
+    nav = cash + sum(values.values(), start=ZERO) - debt
+    if nav <= ZERO:
+        return PortfolioMarks(values, (), nav, {}, "nonpositive_nav")
+    return PortfolioMarks(values, (), nav, {s: value / nav for s, value in values.items()}, "ok")
 
 
 def _account_red_reasons(
@@ -261,7 +286,7 @@ def evaluate_buy(
 
     reasons: list[str] = []
     detail: dict[str, str] = {}
-    current_values, missing_prices = _market_values(state, prices)
+    current_values, missing_prices = _market_values(state.positions, prices)
     target_price = prices.get(trade.symbol, trade.price)
     if missing_prices or target_price <= ZERO:
         reasons.append("price_unverified")
@@ -367,7 +392,8 @@ def evaluate_portfolio(
     rules: Rules,
 ) -> PortfolioRiskSnapshot:
     reasons: list[str] = []
-    market_values, missing_prices = _market_values(state, prices)
+    marks = mark_portfolio(state.positions, prices, cash=state.cash, debt=state.debt)
+    market_values, missing_prices = marks.values, marks.missing_prices
     unverified = tuple(
         sorted(
             symbol
@@ -393,7 +419,8 @@ def evaluate_portfolio(
         )
 
     market_value = sum(market_values.values(), start=ZERO)
-    net_asset = state.cash + market_value - state.debt
+    net_asset = marks.net_asset
+    assert net_asset is not None  # all holdings have usable quotes and account totals
     if net_asset <= ZERO:
         reasons.append("nonpositive_nav")
         return PortfolioRiskSnapshot(
@@ -422,9 +449,7 @@ def evaluate_portfolio(
         reasons.append("stock_leverage_red")
         red = True
 
-    single_weights = {
-        symbol: value / net_asset for symbol, value in market_values.items()
-    }
+    single_weights = marks.weights
     if any(weight > rules.single_stock_active_limit for weight in single_weights.values()):
         reasons.append("single_stock_limit")
         red = True

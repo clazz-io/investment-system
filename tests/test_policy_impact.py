@@ -1,13 +1,17 @@
 """Synthetic policy, company disclosures and finite cash flows; no issuer data."""
 
 import unittest
+import json
+from contextlib import redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timezone
 from decimal import Decimal as D
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from investment_ledger.app.ports import FixedClock
+from investment_ledger.cli import main
 from investment_ledger.db import connect, initialize
 from investment_ledger.ids import sha256_bytes
 from investment_ledger.macro_transmission import record_policy_event
@@ -198,9 +202,122 @@ class PolicyImpactTests(unittest.TestCase):
             source="new",
             delta_cny="2",
         )
-        self.assertEqual(review(self.later | {"attributions": [evidence]})["attributable_cost_cny"], 2)
+        product_review = review(self.later | {"attributions": [evidence]})
+        self.assertIsNone(product_review["attributable_cost_cny"])
+        self.assertEqual(product_review["direct_disclosures"], [evidence])
         with self.assertRaises(ValueError):
             review(self.later | {"attributions": [evidence | {"basis": "segment_grew"}]})
+
+    def group_observation(self):
+        period = dict(start="2024-04-01", end="2024-06-30")
+        row = self.later["financials"][0] | period | dict(
+            scope="consolidated", product="全部业务", basis="合并报表"
+        )
+        evidence = dict(
+            **period, metric="gross", event_id="test-event", basis="issuer_quantified_policy_effect",
+            scope="consolidated", policy_products=["P"], statement_basis="合并报表",
+            locator="group note 3", source="new", delta_cny="100",
+        )
+        return row, evidence
+
+    def test_foreign_division_amount_stays_in_source_detail_through_cli(self):
+        frozen = self.freeze()
+        row, evidence = self.group_observation()
+        legacy = {k: evidence[k] for k in ("metric", "end", "event_id", "basis", "source", "delta_cny")}
+        legacy.update(scope="foreign division only", locator="foreign division note")
+        path = self.root / "review.json"
+        path.write_text(json.dumps(self.later | {"financials": [row], "attributions": [legacy]}))
+        out = StringIO()
+        with redirect_stdout(out):
+            code = main(["research", "policy-review", "--db", str(self.root / "test.db"),
+                         "--freeze-id", frozen["freeze_id"], "--input", str(path),
+                         "--originals", str(self.root), "--as-of", "2024-09-01"])
+        self.assertEqual(code, 0)
+        result = json.loads(out.getvalue())
+        self.assertIsNone(result["attributable_gross_cny"])
+        self.assertEqual(result["direct_disclosures"], [legacy])
+        self.assertEqual(result["attribution"], "issuer_quantified_scoped_only")
+        self.assertEqual(result["attribution_checks"][0]["status"], "scope_not_consolidated")
+        self.assertEqual(result["freeze_receipt"], frozen["receipt"])
+
+    def test_consolidated_total_is_scoped_to_source_policy_products_and_statement_period(self):
+        f = self.freeze()["judgment"]
+        row, evidence = self.group_observation()
+        def review(rows, attributions):
+            return review_judgment(f, self.later | dict(financials=rows, attributions=attributions),
+                                   self.root, "2024-09-01")
+        for metric in ("cost", "gross", "value"):
+            with self.subTest(metric=metric):
+                item = evidence | dict(metric=metric, delta_cny="0" if metric == "value" else "-100")
+                result = review([row], [item])
+                self.assertEqual(result[f"attributable_{metric}_cny"], D(item["delta_cny"]))
+                self.assertEqual(result["group_attribution_period"], dict(start=row["start"], end=row["end"]))
+        cases = (
+            ([row], {"policy_products": ["another product"]}),
+            ([row], {"policy_products": None}),
+            ([row], {"statement_basis": "单体报表"}),
+            ([row], {"start": "2024-05-01"}),
+            ([row], {"start": None}),
+            ([row | {"scope": "overseas segment"}], {}),
+            ([row | {"start": "2024-01-01"}], {"start": "2024-01-01"}),
+        )
+        for financials, override in cases:
+            with self.subTest(override=override, row=financials[0]):
+                item = evidence | override
+                result = review(financials, [item])
+                self.assertIsNone(result["attributable_gross_cny"])
+                self.assertEqual(result["direct_disclosures"], [item])
+                self.assertNotEqual(result["attribution_checks"][0]["status"], "group_total")
+
+    def test_distinct_scopes_and_periods_never_sum_or_overwrite_group_amounts(self):
+        f = self.freeze()["judgment"]
+        row, group = self.group_observation()
+        overseas = group | dict(scope="foreign division", delta_cny="80")
+        domestic = group | dict(scope="domestic division", delta_cny="20")
+        def review(rows, attributions):
+            return review_judgment(f, self.later | dict(financials=rows, attributions=attributions),
+                                   self.root, "2024-09-01")
+        partial = review([row], [overseas, domestic])
+        self.assertIsNone(partial["attributable_gross_cny"])
+        combined = review([row], [overseas, group, domestic])
+        self.assertEqual(combined["attributable_gross_cny"], 100)
+        self.assertEqual(combined["direct_disclosures"], [overseas, group, domestic])
+        for items in ([group, group | dict(delta_cny="90", locator="second group note")],
+                      [group, group | dict(start="2024-05-01", metric="cost")]):
+            result = review([row, row | {"start": "2024-05-01"}], items)
+            self.assertIsNone(result["attributable_gross_cny"])
+            self.assertIsNone(result["attributable_cost_cny"])
+            self.assertEqual(result["direct_disclosures"], items)
+
+    def test_superseded_policy_cannot_supply_headline_attribution(self):
+        frozen = self.freeze()["judgment"]
+        row, item = self.group_observation()
+        later = self.later | dict(financials=[row], attributions=[item],
+            sources=self.later["sources"] | {"new-policy": self.new | dict(owner="policy", published="2024-04-01")},
+            supersession=dict(source="new-policy", effective="2024-04-02", replaces_event_id="test-event"))
+        report = review_judgment(frozen, later, self.root, "2024-09-01")
+        self.assertIsNone(report["attributable_gross_cny"])
+        self.assertEqual(report["direct_disclosures"], [item])
+
+    def test_financial_comparison_requires_same_statement_scope(self):
+        group = self.row | dict(scope="consolidated")
+        frozen = self.freeze(self.case | {"baseline": [group]})["judgment"]
+        current = self.later["financials"][0]
+        rows = [current | {"scope": "consolidated"}, current | {"scope": "foreign division"}]
+        report = review_judgment(frozen, self.later | {"financials": rows}, self.root, "2024-09-01")
+        self.assertEqual(report["financials"][0]["delta_yoy"]["gross"], -4)
+        self.assertIsNone(report["financials"][1]["delta_yoy"]["gross"])
+
+    def test_headlines_cannot_mix_different_consolidated_reporting_bases(self):
+        frozen = self.freeze()["judgment"]
+        row, gross = self.group_observation()
+        alternate = "重述合并口径"
+        rows = [row, row | dict(basis=alternate)]
+        items = [gross, gross | dict(metric="cost", statement_basis=alternate, delta_cny="7")]
+        report = review_judgment(frozen, self.later | dict(financials=rows, attributions=items),
+                                 self.root, "2024-09-01")
+        self.assertIsNone(report["attributable_gross_cny"])
+        self.assertIsNone(report["attributable_cost_cny"])
 
     def test_successor_closes_the_prior_window_only_in_review(self):
         f = self.freeze()["judgment"]

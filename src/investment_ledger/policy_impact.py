@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -68,14 +69,15 @@ def measure_row(row, sources, symbol):
     start, end = day(row["start"]), day(row["end"])
     if not start <= end <= day(ref["published"]):
         raise ValueError("invalid accounting period for source")
-    scope = required_text(row, "product")
+    product = required_text(row, "product")
+    scope = required_text(row, "scope") if "scope" in row else None
     basis = required_text(row, "basis")
     if row.get("currency") != "CNY":
         raise ValueError("expected comparable CNY yuan")
     revenue = number(row["revenue"])
     cost = number(row["cost"]) if row.get("cost") is not None else None
     gross = revenue - cost if cost is not None else None
-    return (scope, basis, start, end), {
+    return (product, basis, scope, start, end), {
         "revenue": revenue,
         "cost": cost,
         "gross": gross,
@@ -201,6 +203,82 @@ def period_relation(start, end, effective, expires):
     return "within_window"
 
 
+def group_attribution_status(evidence, financial_periods, policy_products, effective, expires):
+    # Legacy scope is a free-text source label. Only an explicit consolidated
+    # disclosure can describe a group total; component amounts are never added.
+    if evidence["scope"] != "consolidated":
+        return "scope_not_consolidated"
+    products = evidence.get("policy_products")
+    if not isinstance(products, list) or not all(isinstance(p, str) for p in products):
+        return "policy_products_unverified"
+    if set(products) != policy_products:
+        return "policy_products_mismatch"
+    start, end = evidence.get("start"), evidence["end"]
+    if (evidence.get("statement_basis"), start, end) not in financial_periods:
+        return "consolidated_statement_period_unmatched"
+    if period_relation(day(start), day(end), effective, expires) != "within_window":
+        return "outside_or_mixed_policy_window"
+    return "group_total"
+
+
+def review_attributions(frozen, attributions, sources, rows, effective, expires):
+    periods = {(r["basis"], r["start"], r["end"]) for r in rows if r.get("scope") == "consolidated"}
+    products = {channel["product"] for channel in frozen["channels"].values()}
+    checks = []
+    amounts = []
+    seen = set()
+    for index, evidence in enumerate(attributions):
+        metric = evidence["metric"]
+        receipt = canonical_observation_hash(evidence)
+        if metric not in ("cost", "gross", "value") or receipt in seen:
+            raise ValueError("unknown metric or duplicate direct disclosure")
+        seen.add(receipt)
+        ref = source(sources, evidence["source"], frozen["symbol"])
+        end = day(evidence["end"])
+        if (
+            evidence["event_id"] != frozen["event_id"]
+            or evidence["basis"] != "issuer_quantified_policy_effect"
+            or not effective <= end <= day(ref["published"])
+            or (evidence.get("start") is not None and day(evidence["start"]) > end)
+        ):
+            raise ValueError("need event-specific issuer attribution for a relevant reporting period")
+        required_text(evidence, "locator")
+        required_text(evidence, "scope")
+        amounts.append(number(evidence["delta_cny"], signed=True))
+        status = group_attribution_status(evidence, periods, products, effective, expires)
+        checks.append(dict(disclosure_index=index, metric=metric, status=status))
+
+    eligible = [attributions[c["disclosure_index"]] for c in checks if c["status"] == "group_total"]
+    windows = {(e["start"], e["end"]) for e in eligible}
+    statement_bases = {e["statement_basis"] for e in eligible}
+    counts = Counter(e["metric"] for e in eligible)
+    group = {}
+    for check in checks:
+        if check["status"] == "group_total":
+            if len(windows) > 1:
+                check["status"] = "multiple_group_periods"
+            elif len(statement_bases) > 1:
+                check["status"] = "multiple_statement_bases"
+            elif counts[check["metric"]] > 1:
+                check["status"] = "ambiguous_group_amount"
+            else:
+                group[check["metric"]] = amounts[check["disclosure_index"]]
+    result = dict(
+        attribution="not_identified_from_operating_observations",
+        attributable_cost_cny=group.get("cost"),
+        attributable_gross_cny=group.get("gross"),
+        attributable_value_cny=group.get("value"),
+    )
+    if checks:
+        result.update(attribution="issuer_quantified" if group else "issuer_quantified_scoped_only",
+                      attribution_checks=checks, group_attribution_period=None)
+    if group:
+        start, end = next(iter(windows))
+        result["group_attribution_period"] = dict(start=start, end=end)
+        result["group_statement_basis"] = next(iter(statement_bases))
+    return result
+
+
 def review_judgment(frozen, observations, originals, as_of):
     symbol = frozen["symbol"]
     cutoff, effective, end_day = map(day, (frozen["cutoff"], frozen["effective"], as_of))
@@ -235,13 +313,13 @@ def review_judgment(frozen, observations, originals, as_of):
         if identity in seen:
             raise ValueError("duplicate follow-up observation")
         seen.add(identity)
-        product, basis, start, end = identity
+        product, basis, scope, start, end = identity
         # Match the same fiscal calendar dates in the previous year, with identical reporting boundaries.
         prior = next(
             (
                 v
-                for (p, b, s, e), v in baseline.items()
-                if (p, b) == (product, basis)
+                for (p, b, reporting_scope, s, e), v in baseline.items()
+                if (p, b, reporting_scope) == (product, basis, scope)
                 and (s.year + 1, s.month, s.day, e.year + 1, e.month, e.day)
                 == (start.year, start.month, start.day, end.year, end.month, end.day)
             ),
@@ -266,21 +344,7 @@ def review_judgment(frozen, observations, originals, as_of):
             raise ValueError("invalid follow-up evidence")
         required_text(item, "finding")
         signals.append(item)
-    disclosed = {}
-    for evidence in observations.get("attributions", []):
-        metric = evidence["metric"]
-        if metric not in ("cost", "gross", "value") or metric in disclosed:
-            raise ValueError("unknown or duplicate directly attributed metric")
-        ref = source(sources, evidence["source"], symbol)
-        if (
-            evidence["event_id"] != frozen["event_id"]
-            or evidence["basis"] != "issuer_quantified_policy_effect"
-            or not effective <= day(evidence["end"]) <= day(ref["published"])
-        ):
-            raise ValueError("need event-specific issuer attribution for a relevant reporting period")
-        required_text(evidence, "locator")
-        required_text(evidence, "scope")
-        disclosed[metric] = number(evidence["delta_cny"], signed=True)
+    attributions = observations.get("attributions", [])
     return dict(
         as_of=as_of,
         end_exclusive_as_reviewed=str(expires) if expires else None,
@@ -290,12 +354,9 @@ def review_judgment(frozen, observations, originals, as_of):
         financials=rows,
         signals=signals,
         sources=sources,
-        direct_disclosures=observations.get("attributions", []),
+        direct_disclosures=attributions,
         disclosed_exposure_at_freeze=frozen["customs_exposure"],
-        attribution="issuer_quantified" if disclosed else "not_identified_from_operating_observations",
-        attributable_cost_cny=disclosed.get("cost"),
-        attributable_gross_cny=disclosed.get("gross"),
-        attributable_value_cny=disclosed.get("value"),
+        **review_attributions(frozen, attributions, sources, rows, effective, expires),
     )
 
 

@@ -398,6 +398,7 @@ def load_snapshot_state(
             lots=(Lot(as_of_date, Decimal(row["quantity"])),),
         )
         for row in rows
+        if Decimal(row["quantity"]) != ZERO  # closed lines remain in the source statement
     }
     try:
         reasons = tuple(json.loads(snapshot["verification_reasons_json"]))

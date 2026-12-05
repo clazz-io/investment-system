@@ -41,7 +41,7 @@ def connect_readonly(path: Path | str) -> sqlite3.Connection:
     db_path = Path(path).expanduser().resolve()
     if not db_path.exists():
         raise FileNotFoundError(f"database does not exist: {db_path.name}")
-    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA query_only = ON")
     conn.execute("PRAGMA busy_timeout = 5000")
