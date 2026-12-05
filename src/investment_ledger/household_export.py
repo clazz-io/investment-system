@@ -74,29 +74,35 @@ def snapshot(conn, account, alias, day, revision):
             reason.append("currency_unverified_or_unsupported")
         try:
             k = datetime.fromisoformat(row["imported_at"])
+            if k.tzinfo is None or k > now:
+                raise ValueError
+            known = k.isoformat()
             stamp = datetime.fromisoformat(valuation)
             if (
-                k.tzinfo is None
-                or stamp.tzinfo is None
-                or not stamp <= k <= now
+                stamp.tzinfo is None
+                or stamp > k
                 or stamp.astimezone(ZoneInfo("Asia/Shanghai")).date().isoformat() != day
             ):
                 raise ValueError
-            known = k.isoformat()
         except (ValueError, TypeError):
             reason.append("valuation_time_unverified")
             valuation = None
-            if row["imported_at"]:
-                known = row["imported_at"]
         try:
             amounts = [cents(row[k]) for k in FIELDS]
             cash, mv, debt, nav = amounts
             positions = conn.execute(
-                "SELECT market_value,verification_status,source_batch_id FROM account_snapshot_positions WHERE account_id=? AND as_of_date=?",
+                "SELECT market_value,verification_status,source_batch_id,financed_debt FROM account_snapshot_positions WHERE account_id=? AND as_of_date=?",
                 (account, row["as_of_date"]),
             ).fetchall()
+            disclosed_debts = [
+                cents(p["financed_debt"])
+                for p in positions
+                if p["financed_debt"] is not None
+            ]
             if (
-                min(cash, mv, debt) < 0
+                any(amount < 0 for amount in disclosed_debts)
+                or sum(disclosed_debts) > debt
+                or min(cash, mv, debt) < 0
                 or cash + mv - debt != nav
                 or any(
                     p[1] != "verified" or p[2] != row["source_batch_id"]

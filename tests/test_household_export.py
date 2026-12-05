@@ -75,3 +75,57 @@ class HouseholdExport(unittest.TestCase):
                 )
             finally:
                 reader.close()
+
+    def test_position_debt_is_a_lower_bound_on_account_debt(self):
+        day = "2020-03-31"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "synthetic.db"
+            conn = connect(path)
+            try:
+                initialize(conn)
+                positions = (
+                    "证券名称,证券代码,可用数量,当前数量,成本价,市值价,市值,融资负债数量,融资负债金额,市场,股东账号\n"
+                    "虚构甲,600099,1,1,50,50,50,1,30,上海,SYN\n"
+                    "虚构乙,600098,1,1,50,50,50,1,20,上海,SYN\n"
+                ).encode()
+                for debt in (0, 40, 50, 60):
+                    alias = f"demo{debt}"
+                    summary = dict(
+                        cash=10,
+                        debt=debt,
+                        stock_market_value=100,
+                        net_asset=110 - debt,
+                        state_verified=True,
+                        maintenance_ratio=2,
+                        currency="CNY",
+                        valuation_at=day + "T15:00:00+08:00",
+                    )
+                    import_holdings_bytes(
+                        conn,
+                        alias,
+                        "gf",
+                        "test.csv",
+                        positions,
+                        day,
+                        summary_bytes=json.dumps(summary).encode(),
+                    )
+                    exported = snapshot(conn, alias, "broker", day, 1)["snapshot"]
+                    if debt < 50:
+                        self.assertIn(
+                            "components_do_not_reconcile", exported["reason_codes"]
+                        )
+                        self.assertIsNone(exported["net_asset_minor"])
+                    else:
+                        self.assertEqual(
+                            exported["net_asset_minor"], (110 - debt) * 100
+                        )
+                conn.execute(
+                    "UPDATE import_batches SET imported_at='2999-01-01T00:00:00Z'"
+                )
+                envelope = snapshot(conn, "demo60", "broker", day, 2)
+                self.assertIn(
+                    "valuation_time_unverified", envelope["snapshot"]["reason_codes"]
+                )
+                self.assertLess(envelope["snapshot"]["known_at"], "2999")
+            finally:
+                conn.close()
