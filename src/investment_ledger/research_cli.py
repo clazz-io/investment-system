@@ -35,6 +35,19 @@ def register(sub):
     valuation.add_argument("--db", required=True)
     valuation.add_argument("--as-of", required=True)
     valuation.add_argument("--assumptions", type=Path, required=True)
+    freeze = commands.add_parser(
+        "policy-freeze", help="freeze a reviewed issuer judgment at a trade announcement"
+    )
+    review = commands.add_parser("policy-review", help="compare later disclosures to a frozen judgment")
+    stress = commands.add_parser("policy-stress", help="price a finite conditional trade shock")
+    for parser in (freeze, review, stress):
+        parser.add_argument("--db", required=True)
+        parser.add_argument("--input", type=Path, required=True)
+    for parser in (freeze, review):
+        parser.add_argument("--originals", type=Path, required=True)
+    for parser in (review, stress):
+        parser.add_argument("--freeze-id", required=True)
+    review.add_argument("--as-of", required=True)
     sources = commands.add_parser("sources")
     imp = commands.add_parser("ingest")
     imp.add_argument("--db", required=True)
@@ -68,7 +81,7 @@ def register(sub):
     filing.add_argument("--original", type=Path, required=True)
     filing.add_argument("--revision", type=int, default=0)
     filing.add_argument("--reviewed", action="store_true")
-    for parser in (plan, sources, imp, health, report, filing, company, valuation):
+    for parser in (plan, sources, imp, health, report, filing, company, valuation, freeze, review, stress):
         parser.add_argument("--json", action="store_true", help="JSON output (default)")
 
 
@@ -133,8 +146,22 @@ def execute(args):
         return catalog()
     if not Path(args.db).is_file():
         raise ValueError("initialize an explicit research database with ledger init --db first")
-    writable = args.research_command == "filing" or (args.research_command == "ingest" and not args.dry_run)
+    writable = args.research_command in ("filing", "policy-freeze") or (
+        args.research_command == "ingest" and not args.dry_run
+    )
     with closing((connect if writable else connect_readonly)(args.db)) as conn:
+        if args.research_command in ("policy-freeze", "policy-review", "policy-stress"):
+            from .policy_impact import conditional_value, freeze_judgment, load_frozen, review_judgment
+
+            payload = json.loads(args.input.read_text(encoding="utf-8"))
+            if args.research_command == "policy-freeze":
+                return freeze_judgment(conn, payload, args.originals, SystemClock())
+            frozen, receipt = load_frozen(conn, args.freeze_id)
+            if args.research_command == "policy-review":
+                report = review_judgment(frozen, payload, args.originals, args.as_of)
+            else:
+                report = conditional_value(frozen, payload)
+            return json.loads(json.dumps(dict(freeze_receipt=receipt, **report), default=str))
         if args.research_command == "valuation":
             from .valuation import valuation_report
 

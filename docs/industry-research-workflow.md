@@ -69,3 +69,17 @@ ledger research valuation --db research.sqlite3 --symbol 06186.HK --assumptions 
 乳业目录第 4 版为伊利登记九月末模型。运行入口为 `ledger research valuation --symbol 600887.SH --db research.sqlite3 --assumptions assumptions.json --as-of YYYY-MM-DD`。需要上年年报的主营产品及其他业务勾稽、当年合并三季报（`valuation_quarter`）和两年同期按产品披露的九个月经营数据（`product_ytd`）。各卡引用自己的公告和原件哈希，采用同一证券标识。更正卡遵循现有版本及截止时间机制。
 
 首期是四季度。逐产品用上年全年减去上年前三季，再乘以同季增长假设。此后按完整年度预测。产品毛利、存货需求及资本开支按产品参数计算，合并费用按收入分配。首期营运资本分摊依赖过去十二个月收入权重。产品现金贡献可以加回合并 FCFF，集团融资、非经营资产、少数权益和股份数在公司层面处理。财务公司的利息收入单独对待。年度卡中未披露的子产品指标随估值返回空值。合成输入、季节性手算和凭证重放示例见[测试](../tests/test_integrated_dairy.py)。
+
+### 贸易措施按公告日冻结与复核
+
+研究库中的贸易政策事件可连接到具体公司。先用 `record_policy_event` 登记公告、税率表摘要和贸易条款，再运行以下命令。登记字段及可直接运行的合成案例见[政策传导测试](../tests/test_policy_impact.py)。公告日的证据截止按北京时间计算，实际登记时间另行保存。来源卡由研究者核对原文、发布日期、公司、产品口径及定位后录入。系统核验原件摘要。
+
+```sh
+ledger research policy-freeze --db research.sqlite3 --input case.json --originals originals/
+ledger research policy-review --db research.sqlite3 --freeze-id ID --input review.json --originals originals/ --as-of YYYY-MM-DD
+ledger research policy-stress --db research.sqlite3 --freeze-id ID --input scenario.json
+```
+
+每家公司对每次公告保留一份不可改写的判断，初裁与终裁分别登记。后续报告按同公司、同产品、同财务口径和同期起止日期计算变化。仅有经营观察时，政策归因金额保留空值。公司明确量化影响时，可单独登记带期间、范围与原文定位的归因证据。
+
+条件估值计算有限期增量企业价值，逐期录入假定的受税进口完税基数、成本承担和转嫁、存货结转、国产替代收入及其他净再投资。可抵扣进口增值税按无永久成本处理，净占款可列入其他净再投资。初裁保证金独立于终裁税费；此模型仅对正式税款计算经营增量。终值取零，结果可以独立复算。
