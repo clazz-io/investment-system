@@ -14,9 +14,6 @@ from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
 from .app.uow import connect_readonly
 
 CONTRACT = "household-investment-snapshot/v1"
@@ -148,6 +145,14 @@ def snapshot(conn, account, alias, day, revision):
 
 
 def export(args):
+    try:
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    except ModuleNotFoundError as exc:
+        if exc.name != "cryptography":
+            raise
+        raise ValueError("Signed export requires the investment-ledger[wealth] extra") from None
+
     secret = Path(args.signing_key)
     if (
         secret.is_symlink()
