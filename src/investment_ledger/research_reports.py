@@ -134,4 +134,156 @@ def markdown(report, title):
             "",
         ]
     )
+    if report.get("company_analysis"):
+        lines.extend(["", company_markdown(report["company_analysis"])])
+    return "\n".join(lines)
+
+
+def company_markdown(report):
+    from decimal import Decimal
+
+    def yi(x):
+        return "缺失" if x is None else f"{Decimal(x) / 10**8:,.2f}"
+
+    def pct(x):
+        return "缺失" if x is None else f"{x}%"
+
+    lines = [
+        f"# {report['symbol']} 公司产品分析",
+        "",
+        f"会计期 {report['period_end'] or '缺失'}，查询截止 {report['as_of']}。金额表以亿元人民币显示，勾稽使用原始元数。",
+        "",
+        "## 产品及报表勾稽",
+    ]
+    for a in report["annual"]:
+        lines.extend(
+            ["", f"### {a['period_end']}", "", "| 口径 | 收入 | 成本 | 毛利 |", "|---|---:|---:|---:|"]
+        )
+        for name, r in [
+            *a["products"].items(),
+            ("主营业务合计", a["main"]),
+            ("其他业务", a["other_business"]),
+            ("合并营业收入及成本", a["consolidated"]),
+        ]:
+            lines.append(f"| {name} | {yi(r['revenue'])} | {yi(r['cost'])} | {yi(r['gross_profit'])} |")
+        lines.append("")
+        for name, k in [("产品合计减主营", "product_gap"), ("主营及其他业务减合并", "statement_gap")]:
+            d = a[k]
+            lines.append(
+                f"- {name}的差额（元）：收入 {d['revenue']}，成本 {d['cost']}，毛利 {d['gross_profit']}。"
+            )
+    cmp = report["comparison"] or {}
+    if cmp.get("status") == "comparable":
+        lines.extend(
+            [
+                "",
+                "## 各产品对变动的贡献",
+                "",
+                "| 产品 | 本期主营收入占比 | 本期主营毛利占比 | 收入增减 | 成本增减 | 毛利增减 |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for name, r in cmp["products"].items():
+            d = r["delta"] or {}
+            lines.append(
+                f"| {name} | {pct(r['revenue_share_pct'])} | {pct(r['gross_profit_share_pct'])} | {yi(d.get('revenue'))} | {yi(d.get('cost'))} | {yi(d.get('gross_profit'))} |"
+            )
+        for title, k in [
+            ("主营业务", "main_delta"),
+            ("其他业务", "other_business_delta"),
+            ("合并营业口径", "consolidated_delta"),
+        ]:
+            r = cmp[k]
+            lines.append(
+                f"| {title} | — | — | {yi(r['revenue'])} | {yi(r['cost'])} | {yi(r['gross_profit'])} |"
+            )
+        lines.extend(
+            [
+                "",
+                "## 收入与成本的变动原因",
+                "",
+                "管理层披露的因素金额取自年报。剩余差额等于实际同比增减减去已披露影响，可能包含取整或尚未披露的因素。",
+                "",
+                "| 产品 | 销量对收入 | 售价对收入 | 结构对收入 | 收入剩余（元） | 销量对成本 | 材料与结构对成本 | 成本剩余（元） |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for name, r in cmp["products"].items():
+            if not r["delta"]:
+                continue
+            rev, cost = r["revenue_bridge"], r["cost_bridge"]
+            x, y = rev["effects"], cost["effects"]
+            lines.append(
+                f"| {name} | {yi(x['volume'])} | {yi(x['price'])} | {yi(x['mix'])} | {rev['residual']} | {yi(y['volume'])} | {yi(y['materials_and_mix'])} | {cost['residual']} |"
+            )
+        mb = cmp["main_revenue_bridge"]
+        fx = mb["effects"]
+        lines.append(
+            f"| 主营合计（已披露项） | {yi(fx['volume'])} | {yi(fx['price'])} | {yi(fx['mix'])} | {mb['residual']} | — | — | — |"
+        )
+        lines.extend(
+            [
+                "",
+                "### 毛利变动拆解",
+                "",
+                "销售结构与材料及成本结构的合计影响分别保留，未披露的成本明细不再细拆。",
+                "",
+                "| 产品 | 销量净影响 | 售价 | 收入端结构 | 材料及成本端结构 | 剩余（元） |",
+                "|---|---:|---:|---:|---:|---:|",
+            ]
+        )
+        for name, r in cmp["products"].items():
+            if "gross_profit_bridge" in r:
+                g = r["gross_profit_bridge"]
+                x = g["effects"]
+                lines.append(
+                    f"| {name} | {yi(x['volume'])} | {yi(x['selling_price'])} | {yi(x['revenue_mix'])} | {yi(x['materials_and_cost_mix'])} | {g['residual']} |"
+                )
+        lines.append("")
+        for name, r in cmp["products"].items():
+            derived = r.get("derived_revenue_bridge")
+            if derived:
+                lines.append(
+                    f"- {name} 收入复算：按基期单位收入计算，销量影响 {yi(derived['volume_at_prior_unit_revenue'])} 亿元，单位收入（含价格及结构）影响 {yi(derived['price_and_mix_combined'])} 亿元。"
+                )
+        lines.append("")
+        for name, r in cmp["products"].items():
+            v = r.get("volume")
+            if v:
+                lines.append(
+                    f"- {name}：本期销量 {v['current']} {v['unit']}，上期原表 {v['prior'] if v['prior'] is not None else '缺失'}，复算同比 {pct(v['calculated_pct'])}，本期披露同比 {pct(v['reported_pct'])}。"
+                )
+    else:
+        lines.append("缺少已核对的相邻可比年报或勾稽存在差额，暂不做同比归因。")
+    lines.extend(
+        ["", "## 市场需求与竞争", "", "市场指标单列，零售额变化与公司确认收入之间还需渠道和结算证据。"]
+    )
+    labels = {
+        "own_share_pct": "本公司零售额份额（%）",
+        "peer_share_pct": "竞对份额（%）",
+        "market_retail_cny": "市场零售额（元）",
+        "births_10k": "出生人口（万人）",
+    }
+    for m in report["market"]:
+        lines.append(
+            f"- {m['subject']}，{labels[m['metric']]}：上期 {m['prior'] if m['prior'] is not None else '缺失'}，本期 {m['value']}。口径：{' / '.join(m['scope'])}。"
+        )
+        if "break_even_market_change_pct" in m and m["break_even_market_change_pct"] is not None:
+            lines.append(
+                f"  按两期份额反推，市场零售额变化 {m['break_even_market_change_pct']}% 时公司零售额约持平。此值为敏感性计算。"
+            )
+        if m["metric"] == "own_share_pct":
+            bridge = m["retail_bridge"]
+            lines.append(
+                f"  市场规模影响 {yi(bridge['market_effect'])} 亿元，份额影响 {yi(bridge['share_effect'])} 亿元（零售额口径）。"
+                if bridge
+                else "  缺同口径两年市场零售额，需求与份额各自的金额留空。"
+            )
+    lines += ["", "## 复核说明与缺口", ""] + ["- " + s for s in [*report["notes"], *report["gaps"]]]
+    for name, fields in report.get("undisclosed", {}).items():
+        lines.append(f"- {name}：{'、'.join(fields)}未单列，所有字段为 null。")
+    lines += ["", "## 原始依据", ""] + [
+        f"- [{s['period_end']} · {s['locator']}]({s['source_url']}) · {s['verification_status']} · SHA-256 `{s['raw_sha256']}`"
+        for s in report["sources"]
+    ]
     return "\n".join(lines)

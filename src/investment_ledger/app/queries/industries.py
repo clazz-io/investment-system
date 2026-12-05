@@ -219,6 +219,8 @@ def finish_report(report, industry, *, segment_id=None, target_symbol=None):
                 paths.append(strategy(industry, segment, symbol, as_of=report["as_of"]))
         report["strategies"] = paths
         inputs["strategy_hashes"] = [p["rules_hash"] for p in paths]
+    if "company_analysis" in report:
+        inputs["company_inputs_hash"] = report["company_analysis"]["inputs_hash"]
     report["inputs_hash"] = canonical_observation_hash(inputs)
     report["evidence_card"] = {
         "as_of_date": report["as_of"][:10],
@@ -286,6 +288,13 @@ def consumer_report(conn, as_of, *, segment=None, symbol=None):
         missing=["同口径终端零售销量", "经销商及零售商期末库存", "产品级经营现金流"],
         company_review={},
     )
+    if symbol:
+        from ...company_products import company_report
+
+        company = company_report(conn, symbol, report["as_of"])
+        if company["annual"]:
+            report["company_analysis"] = company
+            report["data_cutoff"] = max(report["data_cutoff"] or "", company["period_end"])
     return finish_report(report, "consumer", segment_id=segment, target_symbol=symbol)
 
 

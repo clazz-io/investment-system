@@ -64,7 +64,7 @@ class MacroWebTests(unittest.TestCase):
         self.client.headers["X-CSRF-Token"] = response.json()["csrf_token"]
 
     def test_research_views_are_authenticated_and_read_only(self):
-        routes = ("/api/v1/research/data-health", "/api/v1/research/industries/aluminum",
+        routes = ("/api/v1/research/data-health", "/api/v1/research/companies/600887.SH", "/api/v1/research/industries/aluminum",
                   "/api/v1/research/industries/grid", "/research/aluminum", "/research/grid",
                   "/research/consumer", "/api/v1/research/industries/consumer")
         for route in routes:

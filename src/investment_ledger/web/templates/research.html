@@ -17,6 +17,7 @@
 {% endfor %}
 {% for path in report.get('strategies', []) %}
 <section class="card"><h2>{{ path.name }} v{{ path.version }} → {{ path.segment.name }} v{{ path.segment.version }} → {{ path.target.name }} v{{ path.target.version }}</h2>
+<a href="/api/v1/research/companies/{{ path.target.symbol }}?as_of={{ report.as_of|urlencode }}">公司产品分析（JSON）</a>
 <p>{{ path.question }} {{ path.tracking|join("、") }}。{{ path.review_rule }} {{ path.segment.hypothesis }}</p><p>复核条件：{{ path.segment.challenge }}</p>
 <ul>{% for metric, basis, frequency, source in path.segment.indicators %}<li>{{ metric }} · {{ basis }} · {{ frequency }} · {{ source }}</li>{% endfor %}</ul></section>
 {% endfor %}

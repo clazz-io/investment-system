@@ -1,0 +1,371 @@
+"""Annual product accounting and retail-market evidence, both in their disclosed scopes."""
+
+from datetime import date
+from decimal import Decimal
+import json
+import re
+
+from .grid import number
+from .ids import stable_id
+from .macro_data import _as_of
+from .macro_models import canonical_observation_hash
+
+
+FIELDS = ("revenue", "cost", "gross_profit")
+DRIVERS = {"revenue": ("volume", "price", "mix"), "cost": ("volume", "materials_and_mix")}
+MARKET_METRICS = {"own_share_pct", "peer_share_pct", "market_retail_cny", "births_10k"}
+KINDS = ("company_accounts", "company_market")
+
+
+def required_text(obj, field):
+    value = obj.get(field)
+    if not isinstance(value, str) or not value.strip() or value != value.strip():
+        raise ValueError(f"missing or invalid {field}")
+    return value
+
+
+def pair(row):
+    if not isinstance(row, dict):
+        raise ValueError("expected a revenue and cost row")
+    r, c = (number(row.get(k), signed=True) for k in ("revenue", "cost"))
+    return dict(revenue=r, cost=c, gross_profit=r - c)
+
+
+def check_company_card(card, raw, now):
+    symbol = required_text(card, "symbol")
+    if not re.fullmatch(r"[0-9]{6}\.(?:SZ|SH|BJ)|[0-9]{5}\.HK", symbol):
+        raise ValueError("invalid exchange-qualified symbol")
+    required_text(card, "locator")
+    url = required_text(card, "source_url")
+    pdf = re.fullmatch(r"https://static\.cninfo\.com\.cn/finalpage/(\d{4}-\d{2}-\d{2})/\d+\.pdf", url, re.I)
+    hk = re.fullmatch(
+        r"https://www1?\.hkexnews\.hk/listedco/listconews/sehk/(\d{4})/(\d{4})/(\d{8})\d+_[ce]\.pdf",
+        url,
+        re.I,
+    )
+    nbs = re.fullmatch(r"https://www\.stats\.gov\.cn/sj/zxfb/(\d{6})/t(\d{8})_\d+\.html", url)
+    if pdf or hk:
+        if not raw.startswith(b"%PDF-") or b"%%EOF" not in raw[-2048:]:
+            raise ValueError("expected complete disclosure PDF")
+        published = date.fromisoformat(pdf[1] if pdf else hk[3])
+    elif nbs and card["kind"] == "company_market" and b"<html" in raw[:8192].lower():
+        published = date.fromisoformat(nbs[2])
+    else:
+        raise ValueError("unsupported official source or original format")
+    period = date.fromisoformat(required_text(card, "period_end"))
+    if (
+        period.isoformat() != card["period_end"]
+        or (period.month, period.day) != (12, 31)
+        or not period <= published <= now.date()
+    ):
+        raise ValueError("expected a published December year-end observation")
+    if card["kind"] == "company_market":
+        metric = required_text(card, "metric")
+        if metric not in MARKET_METRICS:
+            raise ValueError("unsupported market metric")
+        dimensions = [
+            required_text(card, k) for k in ("subject", "category", "geography", "channel", "panel")
+        ]
+        for key in ("value", "prior_value"):
+            if key == "prior_value" and card.get(key) is None:
+                continue
+            value = number(card.get(key))
+            if metric.endswith("_pct") and value > 100:
+                raise ValueError("share must be within 0..100")
+        return stable_id("market", symbol, metric, *dimensions, period.isoformat())
+    if card.get("currency") != "CNY":
+        raise ValueError("annual accounts require CNY yuan")
+    required_text(card, "basis")
+    for k in ("main", "other_business", "consolidated"):
+        pair(card.get(k))
+    rows = card.get("products")
+    if not isinstance(rows, list) or not rows:
+        raise ValueError("missing product rows")
+    seen = set()
+    for row in rows:
+        pair(row)
+        name = required_text(row, "product")
+        if name in seen:
+            raise ValueError("duplicate product")
+        seen.add(name)
+        if "volume" in row:
+            number(row["volume"])
+            required_text(row, "volume_unit")
+        if "volume_basis" in row:
+            required_text(row, "volume_basis")
+        if "volume_yoy_pct" in row:
+            number(row["volume_yoy_pct"], signed=True)
+        for side, keys in DRIVERS.items():
+            allocated = row.get(side + "_drivers", {})
+            if not isinstance(allocated, dict) or allocated.keys() - set(keys):
+                raise ValueError("unsupported driver")
+            for v in allocated.values():
+                number(v, signed=True)
+    missing = card.get("undisclosed", {})
+    if not isinstance(missing, dict) or not all(
+        isinstance(scope, str) and isinstance(fields, list) and all(isinstance(f, str) and f for f in fields)
+        for scope, fields in missing.items()
+    ):
+        raise ValueError("expected undisclosed fields grouped by scope")
+    for key in ("gaps", "notes"):
+        if not isinstance(card.get(key, []), list) or not all(isinstance(x, str) for x in card.get(key, [])):
+            raise ValueError(f"invalid {key}")
+    return stable_id("annual-products", symbol, period.isoformat())
+
+
+def annual(card):
+    products = {r["product"]: pair(r) for r in card["products"]}
+    main, other, group = (pair(card[k]) for k in ("main", "other_business", "consolidated"))
+    product_gap = {k: sum(p[k] for p in products.values()) - main[k] for k in FIELDS}
+    statement_gap = {k: main[k] + other[k] - group[k] for k in FIELDS}
+    ok = not any((*product_gap.values(), *statement_gap.values()))
+    return dict(
+        period_end=card["period_end"],
+        products=products,
+        main=main,
+        other_business=other,
+        consolidated=group,
+        product_gap=product_gap,
+        statement_gap=statement_gap,
+        reconciled=ok,
+    )
+
+
+def delta(a, b):
+    return {k: a[k] - b[k] for k in FIELDS}
+
+
+def percentage(n, d):
+    return round(n * 100 / d, 2) if d > 0 else None
+
+
+def performance(current, prior):
+    a, b = annual(current), annual(prior)
+    if not a["reconciled"] or not b["reconciled"]:
+        return {"status": "unreconciled"}
+    if (
+        current["symbol"] != prior["symbol"]
+        or current["basis"] != prior["basis"]
+        or int(current["period_end"][:4]) - int(prior["period_end"][:4]) != 1
+    ):
+        return {"status": "incomparable"}
+    previous = b["products"]
+    rows = {}
+    for row in current["products"]:
+        name = row["product"]
+        values = a["products"][name]
+        item = dict(
+            revenue_share_pct=percentage(values["revenue"], a["main"]["revenue"]),
+            gross_profit_share_pct=percentage(values["gross_profit"], a["main"]["gross_profit"]),
+            gross_margin_pct=percentage(values["gross_profit"], values["revenue"]),
+        )
+        if "volume" in row:
+            prev_row = next((r for r in prior["products"] if r["product"] == name), {})
+            v1 = number(row["volume"])
+            v0 = (
+                number(prev_row["volume"])
+                if "volume" in prev_row and prev_row["volume_unit"] == row["volume_unit"]
+                else None
+            )
+            observed = percentage(v1 - v0, v0) if v0 is not None else None
+            reported = number(row["volume_yoy_pct"], signed=True) if "volume_yoy_pct" in row else None
+            item["volume"] = dict(
+                current=v1,
+                prior=v0,
+                unit=row["volume_unit"],
+                calculated_pct=observed,
+                reported_pct=reported,
+                consistent=observed == reported if None not in (observed, reported) else None,
+            )
+        rows[name] = item
+        if name not in previous:
+            item["delta"] = None
+            continue
+        change = delta(values, previous[name])
+        item["delta"] = change
+        for side, keys in DRIVERS.items():
+            drivers = {k: number(v, signed=True) for k, v in row.get(side + "_drivers", {}).items()}
+            item[side + "_bridge"] = dict(
+                effects={k: drivers.get(k) for k in keys},
+                residual=change[side] - sum(drivers.values()),
+                complete=set(drivers) == set(keys),
+            )
+        rev = item["revenue_bridge"]["effects"]
+        cost = item["cost_bridge"]["effects"]
+        gross = {
+            "volume": rev["volume"] - cost["volume"] if None not in (rev["volume"], cost["volume"]) else None,
+            "selling_price": rev["price"],
+            "revenue_mix": rev["mix"],
+            "materials_and_cost_mix": -cost["materials_and_mix"]
+            if cost["materials_and_mix"] is not None
+            else None,
+        }
+        item["gross_profit_bridge"] = dict(
+            effects=gross, residual=change["gross_profit"] - sum(v for v in gross.values() if v is not None)
+        )
+        # When reviewed unit coverage is stable, algebra can recover volume vs unit revenue, never pure price vs mix.
+        volume = item.get("volume")
+        if (
+            not row.get("revenue_drivers")
+            and volume
+            and volume["prior"]
+            and volume["current"]
+            and volume["consistent"] is not False
+            and row.get("volume_basis")
+            and row["volume_basis"] == prev_row.get("volume_basis")
+        ):
+            effect = (
+                (volume["current"] - volume["prior"]) * previous[name]["revenue"] / volume["prior"]
+            ).quantize(Decimal("0.01"))
+            item["derived_revenue_bridge"] = {
+                "volume_at_prior_unit_revenue": effect,
+                "price_and_mix_combined": change["revenue"] - effect,
+            }
+    allocated = {}
+    for driver in DRIVERS["revenue"]:
+        found = [
+            r["revenue_bridge"]["effects"][driver]
+            for r in rows.values()
+            if "revenue_bridge" in r and r["revenue_bridge"]["effects"][driver] is not None
+        ]
+        allocated[driver] = sum(found) if found else None
+    main_change = delta(a["main"], b["main"])
+    main_bridge = dict(
+        effects=allocated,
+        residual=main_change["revenue"] - sum(v for v in allocated.values() if v is not None),
+    )
+    return dict(
+        status="comparable",
+        products=rows,
+        prior_only=sorted(previous.keys() - rows.keys()),
+        main_delta=main_change,
+        main_revenue_bridge=main_bridge,
+        other_business_delta=delta(a["other_business"], b["other_business"]),
+        consolidated_delta=delta(a["consolidated"], b["consolidated"]),
+    )
+
+
+def market_evidence(cards):
+    # Geography, product, channel and panel must all match for market size × share.
+    scopes = {}
+    for c in cards:
+        scope = tuple(c[k] for k in ("category", "geography", "channel", "panel"))
+        scopes.setdefault(scope, []).append(c)
+    result = []
+    for scope, observations in sorted(scopes.items()):
+        sizes = [c for c in observations if c["metric"] == "market_retail_cny"]
+        for c in observations:
+            value = number(c["value"])
+            prior = number(c["prior_value"]) if c.get("prior_value") is not None else None
+            row = dict(
+                subject=c["subject"],
+                metric=c["metric"],
+                scope=list(scope),
+                value=value,
+                prior=prior,
+                change=value - prior if prior is not None else None,
+                retail_bridge=None,
+            )
+            if c["metric"] == "own_share_pct" and prior is not None:
+                row["break_even_market_change_pct"] = round((prior / value - 1) * 100, 2) if value else None
+                if len(sizes) == 1 and sizes[0].get("prior_value") is not None:
+                    m0, m1 = number(sizes[0]["prior_value"]), number(sizes[0]["value"])
+                    row["retail_bridge"] = {
+                        "market_effect": (m1 - m0) * prior / 100,
+                        "share_effect": m1 * (value - prior) / 100,
+                    }
+            result.append(row)
+    return result
+
+
+def company_report(conn, symbol, as_of, period=None):
+    cutoff = _as_of(as_of).isoformat()
+    latest = {}
+    for row in conn.execute(
+        "SELECT * FROM documents WHERE kind IN ('company_accounts','company_market') "
+        "AND subject_id=? AND created_at<=? ORDER BY document_key, version",
+        (symbol, cutoff),
+    ):
+        c = json.loads(row["content_markdown"])
+        latest[row["document_key"]] = dict(
+            c, revision=row["version"], known_at=row["created_at"], receipt=row["content_sha256"]
+        )
+    accounts = {c["period_end"]: c for c in latest.values() if c["kind"] == "company_accounts"}
+    end = period or max(accounts, default=None)
+    report = dict(
+        model_version="company-products-v1",
+        symbol=symbol,
+        as_of=cutoff,
+        period_end=end,
+        status="no_verified_accounts",
+        annual=[],
+        comparison=None,
+        market=[],
+        sources=[],
+        gaps=[],
+        notes=[],
+    )
+    if end is None:
+        return report
+    end_date = date.fromisoformat(end)
+    if (end_date.month, end_date.day) != (12, 31):
+        raise ValueError("expected December year-end")
+    prior_end = f"{end_date.year - 1:04d}-12-31"
+    candidates = [c for c in latest.values() if c["period_end"] == end or c["period_end"] == prior_end]
+    report["sources"] = [
+        {
+            k: c[k]
+            for k in (
+                "period_end",
+                "kind",
+                "locator",
+                "source_url",
+                "raw_sha256",
+                "known_at",
+                "receipt",
+                "revision",
+                "verification_status",
+            )
+        }
+        for c in candidates
+    ]
+    report["inputs_hash"] = canonical_observation_hash(
+        {
+            "model": report["model_version"],
+            "symbol": symbol,
+            "period": end,
+            "receipts": [c["receipt"] for c in candidates],
+        }
+    )
+    current = accounts.get(end)
+    if not current or current["verification_status"] != "verified":
+        return report
+    prior = accounts.get(prior_end)
+    report["annual"] = [annual(current)]
+    if prior and prior["verification_status"] == "verified":
+        report["annual"].insert(0, annual(prior))
+        report["comparison"] = performance(current, prior)
+    report["status"] = "reconciled" if all(x["reconciled"] for x in report["annual"]) else "unreconciled"
+    markets = [
+        c for c in candidates if c["kind"] == "company_market" and c["verification_status"] == "verified"
+    ]
+
+    def series_key(c):
+        return tuple(c[k] for k in ("metric", "subject", "category", "geography", "channel", "panel"))
+
+    previous_values = {series_key(c): c["value"] for c in markets if c["period_end"] == prior_end}
+    current_market = [
+        dict(c, prior_value=c.get("prior_value", previous_values.get(series_key(c))))
+        for c in markets
+        if c["period_end"] == end
+    ]
+    report["market"] = market_evidence(current_market)
+    report.update(
+        gaps=current.get("gaps", []),
+        notes=current.get("notes", []),
+        undisclosed={
+            scope: {k: None for k in keys} for scope, keys in current.get("undisclosed", {}).items()
+        },
+    )
+    # Exact money amounts remain decimal strings at the JSON boundary.
+    return json.loads(json.dumps(report, default=str))

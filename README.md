@@ -9,6 +9,8 @@
 
 在独立研究库中用 `ledger research filing --db DB --card CARD.json --original ANNUAL.pdf --reviewed` 登记已核对的年报原文。用 `ledger research report consumer --segment dairy --symbol 600887.SH --db DB --as-of YYYY-MM-DD --format markdown` 复算。CLI 与只读 Web 使用同一份行业清单。电解铝和电网设备的原有研究命令仍可使用。[三级研究流程](docs/industry-research-workflow.md) · [版本化规则](config/research-strategies-v1.json) · [里程碑验收记录](docs/research-verification.md)
 
+使用 `ledger research company --symbol SYMBOL --db DB --as-of YYYY-MM-DD --format markdown` 查看公司级产品收入、成本、毛利勾稽，以及量价结构、市场需求与竞争证据。[输入口径和复算方法](docs/industry-research-workflow.md#公司级产品分析)
+
 ## 快速开始
 
 环境：Git + Python 3.11 至 3.13，推荐 3.13。核心无第三方运行时依赖。

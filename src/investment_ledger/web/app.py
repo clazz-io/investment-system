@@ -400,6 +400,12 @@ def create_app(
         finally:
             conn.close()
 
+    @app.get("/api/v1/research/companies/{symbol}", dependencies=[RequireSession])
+    def company_research(symbol: str, as_of: str | None = None):
+        from ..company_products import company_report
+        with closing(pool.connect()) as conn:
+            return company_report(conn, symbol, as_of or clock.now().isoformat())
+
     @app.get("/api/v1/research/data-health", dependencies=[RequireSession])
     def research_health(as_of: str | None = None):
         from ..app.queries.research import source_health
