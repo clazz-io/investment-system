@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}公告与指标复核 · 投资账本{% endblock %}
+{% block content %}
+{% set query = '?as_of=' ~ (cutoff.isoformat()|urlencode) %}
+<div class="research-header">
+  <h1>公告与指标复核</h1>
+  <a href="/research/pools{% if request.query_params.get('as_of') %}{{ query }}{% endif %}">公司研究队列</a>
+</div>
+<p class="muted">截至 {{ cutoff }} · 待复核 {{ items|selectattr('outcome','equalto','pending')|list|length }} / {{ items|length }} 项</p>
+<p>优先查看命中观察方向的待办。卡片按收件时的研究池版本展示，指标变化的影响仍需核实。</p>
+{% for row in items %}
+  {% set c = row.card %}
+  {% set e = row.evidence %}
+  <article class="card research-detail">
+    <div class="research-header">
+      <h2>{{ c.name }} · {{ c.exchange }} {{ c.code }}</h2>
+      <span class="badge{% if row.outcome == 'pending' %} badge-warn{% endif %}">{{ {'pending':'待复核','acknowledged':'已核对','dismissed':'已排除'}[row.outcome] }}</span>
+    </div>
+    <p class="muted">{{ c.pool }} v{{ c.version }} · {{ row.source }} · {{ e.locator }} · 发布 {{ e.published_at }} · 收件 {{ e.received_at }}</p>
+    <p>{{ e.excerpt }}</p>
+    {% for change in e.hypothesis_hits %}
+      <p><strong>命中观察方向</strong>　{{ change.metric }}　{{ change.previous }} → {{ change.current }} {{ change.unit }} · 第 {{ change.line }} 行</p>
+    {% endfor %}
+    <p>原假设　{{ c.thesis or '未记录' }}<br>证伪条件　{{ c.falsifier or '未记录' }}</p>
+    {% if row.note %}<p>复核记录　{{ row.note }} · {{ row.reviewed_at }}</p>{% endif %}
+    <details><summary>证据与处理记录</summary>
+      <p><a href="/research/reviews/{{ row.id }}{{ query }}">核验原始记录（JSON）</a> · {{ row.event_id }}</p>
+      <p>原文 SHA-256　<code>{{ e.original_sha256 }}</code></p>
+      <p>复核事项 ID　<code>{{ row.id }}</code></p>
+      {% if row.outcome == 'pending' %}<p>核对原文后，在本地使用 <code>ledger research review-item</code> 登记结论及理由。</p>{% endif %}
+    </details>
+  </article>
+{% else %}
+  <p class="card">此时点没有匹配研究卡的记录。使用 <code>ledger research collect</code> 采集公告，或用 <code>collect-series</code> 接入已核验的观测。</p>
+{% endfor %}
+{% endblock %}

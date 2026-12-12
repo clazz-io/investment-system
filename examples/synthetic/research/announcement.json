@@ -1,0 +1,9 @@
+{
+  "kind": "industry",
+  "source": "synthetic bulletin",
+  "event_id": "fixture-1",
+  "theme": "synthetic components",
+  "published_at": "2025-01-02T12:00:00Z",
+  "locator": "fixture bulletin section 2",
+  "body": "Synthetic component volume fell relative to the previous period.\nmetric volume units 100 -> 85"
+}

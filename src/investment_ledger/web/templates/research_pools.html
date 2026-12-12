@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}公司研究队列 · 投资账本{% endblock %}
+{% block content %}
+{% set query = '?as_of=' ~ (cutoff.isoformat()|urlencode) if request.query_params.get('as_of') else '' %}
+<div class="research-header">
+  <h1>公司研究队列</h1>
+  <nav class="topic-summary"><a href="/research/opportunities">比较估值情景</a><a href="/research/reviews{{ query }}">公告与指标复核</a></nav>
+</div>
+<p class="muted">截至 {{ cutoff }} · {{ cards|length }} 张公司卡 · 仅用于研究，交易资格需独立核验。</p>
+{% for c in cards %}
+  {% if loop.changed(c.pool) %}<h2>{{ c.pool }} <span class="muted small">v{{ c.version }}</span></h2>{% endif %}
+  <article class="card research-detail">
+    <div class="research-header">
+      <h3>{{ c.name }} · {{ c.exchange }} {{ c.code }}</h3>
+      <span class="badge">{{ {'core':'核心','watch':'重点观察','reserve':'储备'}[c.group] }}
+        · {{ {'draft':'草稿','discovery':'发现','research':'研究','review':'复核'}[c.stage] }}
+        {% if c.rank %} · {{ c.priority_tier or '' }} #{{ c.rank }}{% endif %}</span>
+    </div>
+    <p><strong>投资逻辑</strong>　{{ c.thesis or '待填写' }}</p>
+    <p><strong>证伪条件</strong>　{{ c.falsifier or '待填写' }}</p>
+    {% if c.watch_metric %}<p>复核指标　{{ c.watch_metric }} · {{ '上升' if c.watch_direction == 'up' else '下降' }}</p>{% endif %}
+    <details><summary>来源与版本</summary><p>{{ c.source }} · {{ c.recorded_at }}</p><code>{{ c.receipt }}</code></details>
+  </article>
+{% else %}
+  <section class="card"><h2>暂无可见的公司卡</h2>
+    <p>先用 <code>ledger research pool-import</code> 预览本地研究池，核对回执后再确认导入。原有 Markdown 专题独立显示。</p>
+  </section>
+{% endfor %}
+<details class="card"><summary>如何核对持仓与候选公司</summary>
+  <p>持仓复核只读查询已结束的账本日。研究池和持仓在同一库时可省略 <code>--research-db</code>。</p>
+  <code>ledger research holding-review --db LEDGER --research-db RESEARCH --account ACCOUNT --input SCENARIOS.json</code>
+</details>
+{% endblock %}

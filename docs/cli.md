@@ -425,3 +425,104 @@ python -m investment_ledger backtest input-audit \
   --statement /path/to/statement.csv \
   --out data/private/reports/backtest-input-audit
 ```
+
+## 公司研究工作流
+
+### M1 · 本地公司研究池
+
+研究池按完整快照导入。使用 UTF-8 JSON，把个人文件保存在私有目录。以下示例全部为合成数据。
+首次试用可在仓库根目录创建临时库。导入已有研究库前，建议用 `scripts/backup_db.py` 备份。
+
+```sh
+DB="$(mktemp -d)/research.sqlite3"
+POOL_FILE=examples/synthetic/research/pool.json
+ledger init --db "$DB"
+```
+
+最小输入示例如下。
+
+```json
+{"pool":"synthetic","version":1,"source":"fixture A","members":[
+  {"exchange":"SZSE","code":"000001","name":"合成公司","group":"reserve","stage":"draft"}
+]}
+```
+
+```sh
+ledger research pool-import --db "$DB" --input "$POOL_FILE"
+# 核对预览后将返回的 receipt 赋给 REVIEWED_RECEIPT。
+ledger research pool-import --db "$DB" --input "$POOL_FILE" --confirm "$REVIEWED_RECEIPT"
+ledger research pool-queue --db "$DB"
+```
+
+核对预览中的池名、来源、版本、交易所、补齐前导零的代码和每张卡后，把预览的 receipt
+用于确认。交易所接受 SSE、SZSE、BSE、HKEX。分组使用 core、watch 或 reserve。stage 表示工作进度，
+可选 draft、discovery、research、review。复核阶段必须填写 thesis（投资逻辑）及 falsifier
+（可观察的证伪条件）。可选 rank 为池内唯一的正整数，数字越小越优先。可在有 rank 时附加 priority_tier（S、A 或 B）。维护公司卡时，提交同名池的更高版本和全部成员。
+用 `--as-of` 加带时区的时间戳查看当时已导入的最新版本，省略的成员仍可在旧版本时点查询。
+预览只读。确认时重新计算摘要，首次写入会创建研究池专用表。导入不改变交易标的、冻结股票池或账户状态。
+本地 Web「产业研究 → 公司研究队列」按池和研究顺序展示。原 Markdown 入口仍可使用。
+股票池只表达研究范围，价格、估值、港股通资格需另行取证。
+
+### M2 · 通用估值比较
+
+从仓库根目录运行以下合成示例，或在本地 Web「公司研究队列 → 比较估值情景」粘贴同一 JSON。
+登录后的 JSON 接口为 POST /api/v1/research/opportunities。
+
+```sh
+ledger research opportunities --input examples/synthetic/research/scenarios.json
+```
+
+输入使用同一财政年结、报价时点和稀释股数口径。所有金额用完整货币单位，股数用股，利率用小数，财务数值用十进制字符串。
+source、locator、known_at 指向报表或假设底稿。每份报价和汇率也要给出来源、定位和时间。
+三个情景各给未来三年年末 FCFF、WACC 和永续增长率。企业价值等于三期现金流现值加第三年末永续价值现值。
+加上非经营资产，扣除债务和少数股东权益，除以稀释股数，再换算到报价币种。
+安全边际为 1 − 市价 / 每股价值。按基准安全边际降序排列，同时列出 WACC 上调 100 个基点的结果。
+比较输出保留原始输入。负的中间年度现金流可参与折现；终值现金流非正、权益价值非正或情景倒置会阻断排序。
+尾随市盈率仅用于正利润。可选 annual_fcff 计算尾随企业自由现金流收益率。
+annual_pe 使用同一财年末、独立年度的可比市盈率（同样附 source、locator、known_at），至少五个有效样本才给出经验分位。
+比较的可靠性取决于使用者核对源文件、单位、报表范围和预测口径。程序校验结构和计算。
+本入口使用独立三年假设。已有 `sector-valuation` 使用报表回执和行业驱动，两者不能混用输入。
+Web 表单和 API 只做本次计算，不保存输入。合成示例含一条缺债务的记录，用于验证阻断排序。
+
+### M3 · 持仓复核
+
+```sh
+ledger research holding-review --db "$LEDGER" --research-db "$DB" --account "$ACCOUNT" --input "$SCENARIOS"
+```
+
+用 `--db` 指定账本，`--account` 填写账本账户 ID。研究池在同一库时省略 `--research-db`。两个库都以只读方式打开。
+情景的 `as_of` 必须覆盖研究池实际登记时间。固定日期的合成情景不能看到今天才导入的卡片。
+日内请求使用上海时区最近一个已经结束的账本日，输出账本日和快照日。已知持仓使用现有持仓及风控查询。
+按交易所和代码关联 M1 卡片。报告展示可观测的仓位权重、风险分组暴露、未覆盖持仓，
+以及可比候选和持仓的基准安全边际差（百分点差的十进制表示）。风险分组可能重叠。
+快照过期、持仓不完整或标识冲突时，身份标为 unknown，停止计算候选差额。缺研究卡或估值依据的持仓会单列原因。
+港股比较另需同一时点 CNY 至 HKD 的 rate，
+以及带 source、locator、known_at、at、session 和 actions_reconciled 的 market_checks。
+其中 session 应为 open，actions_reconciled 应为布尔值 true。缺少核对时不计算机会成本。
+
+### M4 · 本地采集与人工复核
+
+以下操作针对显式指定的本地库。要复现示例，使用 M1 预览并确认导入 examples/synthetic/research/pool.json。
+给卡片添加 watch_metric、watch_direction（up 或 down）和 falsifier，可以在指标同方向变化时提示复核。
+
+```sh
+ledger research collect --db "$DB" --input examples/synthetic/research/announcement.json
+ledger research review-items --db "$DB"
+ledger research review-original --db "$DB" --id "$ITEM_ID"
+ledger research review-item --db "$DB" --id "$ITEM_ID" --outcome acknowledged --note "已核对原文第二行"
+```
+
+本地公告使用 source 和 event_id 标识来源版本，locator 指向原件位置。kind 取 filing、industry 或 announcement。
+以 exchange + code 指定证券，或用 theme 指明受影响的研究池。body 保存原文，独立的
+`metric volume units 100 -> 85` 行明确同口径前后值、单位、方向和位置。普通叙述留给人读。
+命中项保存收件时已知的卡片版本、原假设、证伪条件、命中依据、发布时间、收件时间及原文哈希。
+主题关联表示需要审阅的传导假设，实际因果与影响大小由研究员核实。复核以本地操作人身份记录，
+同一来源版本或同一处理的重试幂等。更正正文需使用新版本标识。没有匹配卡片的原件也保留在本地收件表。
+每次采集只匹配当时已存在的研究卡。
+
+已有 research refresh 或 ingest 生成的 verified 观测可直接接入，
+`ledger research collect-series --db "$DB" --series "$SERIES" --theme "$POOL"`。
+按观测 ID 和主题拾取未处理记录，保留来源、定位和原观测哈希。复核原文入口展示该观测的确定性摘录。
+源 HTML/XML 仍由已有刷新归档管理。人工事项仅在本地生成，审核结论留在审核表。
+在本机「产业研究 → 公告与指标复核」查看命中项和原文。`review-items` 与 `review-original` 支持带时区的 `--as-of`。
+结论通过命令行追加，已登记事项无法再次改判。演示或远程模式隐藏研究池、复核队列及原文。

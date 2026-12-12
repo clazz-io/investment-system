@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}估值情景比较 · 投资账本{% endblock %}
+{% block content %}
+<div class="research-header">
+  <h1>三年估值情景比较</h1>
+  {% if local_research %}<a href="/research/pools">公司研究队列</a>{% endif %}
+</div>
+<p>使用同一财年末与报价时点，比较未来三年的企业自由现金流。安全边际按 1 − 市价 / 每股价值计算。输入仅用于本次测算，不写入账本。</p>
+<form class="card research-input" method="post">
+  <label for="comparison">比较输入（JSON）</label>
+  <textarea id="comparison" name="comparison" required spellcheck="false" rows="8">{{ comparison }}</textarea>
+  {% if error %}<p class="error" role="alert">请检查输入　{{ error }}</p>{% endif %}
+  <div class="research-header"><button type="submit">计算安全边际</button>
+    <span class="small muted">合成示例　<code>examples/synthetic/research/scenarios.json</code></span>
+  </div>
+</form>
+{% if rows %}
+<p>报价时点 {{ rows[0].as_of }} · 财年末 {{ rows[0].fiscal_year_end }} · 按基准安全边际降序排列，缺少可比依据的公司单列在末尾。</p>
+{% for r in rows %}
+<article class="card research-detail">
+  <div class="research-header"><h2>{{ r.exchange }} {{ r.code }}</h2>
+    {% if r.margin is not none %}<strong>基准安全边际 {{ '%.2f'|format((r.margin|float) * 100) }}%</strong>
+    {% else %}<span class="badge badge-warn">暂不排序</span>{% endif %}
+  </div>
+  {% if r.reason %}<p>请核对输入　{{ r.reason }}</p>{% else %}
+  <div class="topic-table">
+    <table class="table"><thead><tr><th>情景</th><th>每股价值</th><th>安全边际</th><th>折现率上调 1 个百分点后</th></tr></thead>
+    <tbody>{% for key, label in [('bear','悲观'),('base','基准'),('bull','乐观')] %}{% set case = r.cases[key] %}
+      <tr><td>{{ label }}</td><td>{{ '%.2f'|format(case.fair_price|float) }} {{ case.currency }}</td>
+      <td>{{ '%.2f'|format((case.margin|float) * 100) }}%</td>
+      <td>{% if case.wacc_plus_100bp_price is none %}权益价值非正{% else %}{{ '%.2f'|format(case.wacc_plus_100bp_price|float) }} {{ case.currency }}{% endif %}</td></tr>
+    {% endfor %}</tbody></table>
+  </div>
+  <p class="muted">市盈率 {{ '%.2f'|format(r.pe|float) if r.pe else '不可用' }} · 历史分位 {{ '%.1f%%'|format((r.historical_pe.percentile|float) * 100) if r.historical_pe.percentile else '不可用' }} · 尾随企业自由现金流收益率 {{ '%.2f%%'|format((r.trailing_fcff_yield|float) * 100) if r.trailing_fcff_yield else '不可用' }}</p>
+  {% endif %}
+  <details><summary>计算依据</summary><pre>{{ r|tojson(indent=2) }}</pre></details>
+</article>
+{% endfor %}
+{% endif %}
+{% endblock %}

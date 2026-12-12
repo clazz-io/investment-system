@@ -80,6 +80,73 @@ class WebConsoleTests(AppFixture):
         self.assertTrue(payload["db_ok"])
         self.assertFalse(payload["read_only"])
 
+    def test_company_pool_queue_requires_login_and_respects_cutoff(self):
+        from datetime import datetime, timezone
+        from contextlib import closing
+        from investment_ledger.research_pools import preview, save
+        doc, receipt = preview(json.dumps({
+            "pool": "fixture", "version": 1, "source": "fixture document",
+            "members": [{"exchange": "HKEX", "code": "1", "name": "synthetic issuer",
+                         "group": "reserve", "stage": "draft"}],
+        }))
+        with closing(connect(self.db_path)) as conn:
+            save(conn, doc, receipt, datetime(2025, 1, 1, tzinfo=timezone.utc))
+        route = "/research/pools"
+        self.assertEqual(401, self.client.get(route).status_code)
+        self.login()
+        page = self.client.get(route + "?as_of=2025-01-02")
+        self.assertEqual(200, page.status_code)
+        self.assertIn("HKEX 00001", page.text)
+        self.assertIn("草稿", page.text)
+        self.assertNotIn("synthetic issuer", self.client.get(route + "?as_of=2024-12-31").text)
+
+    def test_synthetic_opportunity_entry_points(self):
+        payload = (Path(__file__).parents[1] / "examples/synthetic/research/scenarios.json").read_text()
+        self.assertEqual(401, self.client.get("/research/opportunities").status_code)
+        self.login()
+        html = self.client.post("/research/opportunities", data={"comparison": payload})
+        self.assertEqual(200, html.status_code)
+        self.assertIn("HKEX 00001", html.text)
+        response = self.client.post("/api/v1/research/opportunities", json=json.loads(payload))
+        self.assertEqual(200, response.status_code)
+        self.assertIsNone(response.json()[2]["margin"])
+
+    def test_research_input_validation_matches_cli(self):
+        self.login()
+        fixture = (Path(__file__).parents[1] / "examples/synthetic/research/scenarios.json").read_text()
+        invalid = ['{"as_of":"duplicate",' + fixture[1:], '{"extra":NaN,' + fixture[1:]]
+        for raw in invalid:
+            form = self.client.post("/research/opportunities", data={"comparison": raw})
+            api = self.client.post("/api/v1/research/opportunities", content=raw,
+                                   headers={"content-type": "application/json"})
+            self.assertEqual(400, form.status_code)
+            self.assertEqual(400, api.status_code)
+            self.assertEqual("invalid_comparison", api.json()["code"])
+
+    def test_local_review_visibility_and_demo_isolation(self):
+        from contextlib import closing
+        from datetime import datetime, timezone
+        from investment_ledger.research_cycle import collect
+        from investment_ledger.research_pools import preview, save
+        root = Path(__file__).parents[1] / "examples/synthetic/research"
+        now = datetime(2025, 1, 4, tzinfo=timezone.utc)
+        with closing(connect(self.db_path)) as conn:
+            doc, receipt = preview((root / "pool.json").read_text())
+            save(conn, doc, receipt, now)
+            collect(conn, (root / "announcement.json").read_text(), FixedClock(now))
+        route = "/research/reviews"
+        self.assertEqual(401, self.client.get(route).status_code)
+        self.login()
+        self.assertIn("Fixture Component A", self.client.get(route).text)
+        self.assertNotIn("Fixture Component A", self.client.get(route + "?as_of=2025-01-03").text)
+        for mode in ({"demo": True}, {"allow_remote": True}):
+            app = create_app(db_path=self.db_path, read_only=True, bootstrap_token=self.TOKEN, **mode)
+            with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+                client.post("/api/v1/session", json={"token": self.TOKEN}).raise_for_status()
+                self.assertNotIn('href="/research/pools', client.get("/research").text)
+                for path in ("/research/pools", route):
+                    self.assertEqual(404, client.get(path).status_code)
+
     def test_unknown_host_is_rejected(self) -> None:
         response = self.client.get("/healthz", headers={"host": "evil.example.com"})
         self.assertEqual(403, response.status_code)

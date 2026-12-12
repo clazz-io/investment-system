@@ -367,6 +367,7 @@ def create_app(
     def _render(request: Request, template: str, context: dict[str, object]):
         context.setdefault("demo", config.demo)
         context.setdefault("read_only", config.read_only)
+        context.setdefault("local_research", not (config.demo or allow_remote))
         return _templates.TemplateResponse(request, template, context)
 
     @app.get("/login")
@@ -533,6 +534,70 @@ def create_app(
         return _render(request, "watchlist.html", {
             "topic": topic, "day": now_shanghai(cutoff).date(), "cutoff": min(clock.now(), cutoff).isoformat(),
         })
+
+    def compare_input(raw):
+        from ..opportunities import compare
+        from ..research_pools import read_json
+        try:
+            return compare(read_json(raw))
+        except (ValueError, TypeError) as exc:
+            raise AppError("invalid_comparison", str(exc)) from exc
+
+    @app.get("/research/opportunities", dependencies=[RequireSession])
+    def opportunity_form(request: Request):
+        return _render(request, "opportunities.html", {"rows": None, "comparison": ""})
+
+    @app.post("/research/opportunities", dependencies=[RequireSession])
+    async def opportunity_result(request: Request):
+        form = await request.form()
+        entries = form.getlist("comparison")
+        if len(entries) != 1 or not isinstance(entries[0], str):
+            raise AppError("invalid_comparison", "expected one comparison text")
+        raw = entries[0]
+        try:
+            rows = compare_input(raw)
+        except AppError as exc:
+            response = _render(request, "opportunities.html", {"rows": None, "comparison": raw, "error": exc.message})
+            response.status_code = exc.http_status
+            return response
+        return _render(request, "opportunities.html", {"rows": rows, "comparison": raw})
+
+    @app.post("/api/v1/research/opportunities", dependencies=[RequireSession])
+    async def compare_opportunities(request: Request):
+        # Parse once with the same duplicate-key and numeric checks as the CLI.
+        return compare_input(await request.body())
+
+    def local_research_cutoff(as_of):
+        if config.demo or allow_remote:
+            raise AppError("not_found", "research pools require a local console", http_status=404)
+        return journal_cutoff(as_of)
+
+    @app.get("/research/pools", dependencies=[RequireSession])
+    def research_pools(request: Request, as_of: str | None = None):
+        from ..research_pools import queue
+        cutoff = local_research_cutoff(as_of)
+        with closing(pool.connect()) as conn:
+            cards = queue(conn, cutoff)
+        return _render(request, "research_pools.html", {"cards": cards, "cutoff": cutoff})
+
+    @app.get("/research/reviews", dependencies=[RequireSession])
+    def research_reviews(request: Request, as_of: str | None = None):
+        from ..research_cycle import reviews
+        cutoff = local_research_cutoff(as_of)
+        with closing(pool.connect()) as conn:
+            items = reviews(conn, cutoff.isoformat())
+        items.sort(key=lambda row: (row["outcome"] != "pending", not row["evidence"]["hypothesis_hits"]))
+        return _render(request, "research_reviews.html", {"items": items, "cutoff": cutoff})
+
+    @app.get("/research/reviews/{item_id}", dependencies=[RequireSession])
+    def research_original(item_id: str, as_of: str | None = None):
+        from ..research_cycle import original
+        cutoff = local_research_cutoff(as_of)
+        with closing(pool.connect()) as conn:
+            try:
+                return original(conn, item_id, cutoff.isoformat())
+            except ValueError as exc:
+                raise AppError("invalid_review", str(exc), http_status=404) from exc
 
     @app.get("/research/{industry}", dependencies=[RequireSession])
     def industry_page(request: Request, industry: str, as_of: str | None = None, segment: str | None = None,

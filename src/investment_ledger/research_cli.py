@@ -20,6 +20,36 @@ from .research_sources import MAX_BYTES, SOURCES, fetch, validate_url
 
 def register(sub):
     commands = sub.add_parser("research").add_subparsers(dest="research_command", required=True)
+    inbox = commands.add_parser("collect", help="collect a local JSON announcement for human review")
+    inbox.add_argument("--input", type=Path, required=True)
+    sync = commands.add_parser("collect-series", help="collect verified observations from the existing refresh ledger")
+    sync.add_argument("--series", required=True)
+    sync.add_argument("--theme", required=True)
+    reviews = commands.add_parser("review-items")
+    reviews.add_argument("--as-of")
+    evidence_copy = commands.add_parser("review-original")
+    evidence_copy.add_argument("--id", required=True)
+    evidence_copy.add_argument("--as-of")
+    decide = commands.add_parser("review-item")
+    decide.add_argument("--id", required=True)
+    decide.add_argument("--outcome", choices=("acknowledged", "dismissed"), required=True)
+    decide.add_argument("--note", required=True)
+    for parser in (inbox, sync, reviews, evidence_copy, decide):
+        parser.add_argument("--db", required=True)
+    holdings = commands.add_parser("holding-review", help="compare observed exposures with candidate research cards")
+    holdings.add_argument("--account", required=True)
+    holdings.add_argument("--db", required=True)
+    holdings.add_argument("--research-db", type=Path, help="optional separate read-only database for research pools")
+    holdings.add_argument("--input", type=Path, required=True)
+    comparison = commands.add_parser("opportunities", help="compare three-year enterprise DCF scenarios")
+    comparison.add_argument("--input", type=Path, required=True)
+    imp_pool = commands.add_parser("pool-import", help="preview a local research pool JSON snapshot")
+    imp_pool.add_argument("--db", required=True)
+    imp_pool.add_argument("--input", type=Path, required=True)
+    imp_pool.add_argument("--confirm", metavar="PREVIEW_SHA256")
+    queue = commands.add_parser("pool-queue", help="show latest visible company research cards")
+    queue.add_argument("--db", required=True)
+    queue.add_argument("--as-of", help="timezone-aware timestamp")
     plan = commands.add_parser("strategy", help="inspect sector, segment and company research rules")
     plan.add_argument("industry", choices=INDUSTRIES)
     plan.add_argument("--segment")
@@ -172,12 +202,61 @@ def ingest(conn, args, clock):
 
 
 def execute(args):
+    if args.research_command == "opportunities":
+        from .opportunities import compare
+        from .research_pools import read_json
+        return compare(read_json(args.input.read_text(encoding="utf-8")))
     if args.research_command == "strategy":
         return strategy(args.industry, args.segment, args.symbol, as_of=args.as_of)
     if args.research_command == "sources":
         return catalog()
     if not Path(args.db).is_file():
         raise ValueError("initialize an explicit research database with ledger init --db first")
+    if args.research_command in ("collect", "collect-series", "review-items", "review-original", "review-item"):
+        from .research_cycle import collect, decide, original, refresh_events, reviews
+        clock = SystemClock()
+        reader = args.research_command in ("review-items", "review-original")
+        with closing((connect_readonly if reader else connect)(args.db)) as conn:
+            if args.research_command == "review-original":
+                return original(conn, args.id, args.as_of or clock.now().isoformat())
+            if reader:
+                return reviews(conn, args.as_of or clock.now().isoformat())
+            if args.research_command == "collect":
+                return collect(conn, args.input.read_bytes().decode("utf-8"), clock)
+            if args.research_command == "collect-series":
+                return refresh_events(conn, args.series, args.theme, clock)
+            return decide(conn, args.id, args.outcome, args.note, clock)
+    if args.research_command == "holding-review":
+        from .holding_research import holding_research
+        from .research_pools import read_json
+        doc = read_json(args.input.read_text(encoding="utf-8"))
+        with closing(connect_readonly(args.db)) as conn:
+            conn.execute("BEGIN")
+            if args.research_db is None or args.research_db.resolve() == Path(args.db).resolve():
+                return holding_research(conn, args.account, doc)
+            with closing(connect_readonly(args.research_db)) as research:
+                research.execute("BEGIN")
+                return holding_research(conn, args.account, doc, research_conn=research)
+    if args.research_command == "pool-import":
+        from .research_pools import import_status, preview, save
+        doc, receipt = preview(args.input.read_text(encoding="utf-8"))
+        if args.confirm is None:
+            with closing(connect_readonly(args.db)) as conn:
+                status = import_status(conn, doc, receipt)
+            return {"status": "preview", "change": status, "receipt": receipt, "snapshot": doc}
+        if args.confirm != receipt:
+            raise ValueError("confirmation does not match preview")
+        with closing(connect(args.db)) as conn:
+            status = save(conn, doc, receipt, SystemClock().now())
+        return {"status": status, "receipt": receipt}
+    if args.research_command == "pool-queue":
+        from datetime import datetime
+        from .research_pools import queue
+        cutoff = datetime.fromisoformat(args.as_of) if args.as_of else SystemClock().now()
+        if cutoff.tzinfo is None:
+            raise ValueError("as-of requires timezone")
+        with closing(connect_readonly(args.db)) as conn:
+            return queue(conn, cutoff)
     writable = args.research_command in ("filing", "policy-freeze", "evidence-freeze") or (
         args.research_command in ("ingest", "refresh") and not args.dry_run
     )

@@ -1,0 +1,16 @@
+{
+  "pool": "synthetic components",
+  "version": 1,
+  "source": "synthetic hypothesis worksheet",
+  "members": [
+    {
+      "exchange": "SZSE", "code": "000001", "name": "Fixture Component A",
+      "group": "core", "stage": "research", "thesis": "Unit volume rises",
+      "falsifier": "Reported unit volume declines", "watch_metric": "volume", "watch_direction": "down"
+    },
+    {
+      "exchange": "HKEX", "code": "00001", "name": "Fixture Component H",
+      "group": "watch", "stage": "discovery"
+    }
+  ]
+}

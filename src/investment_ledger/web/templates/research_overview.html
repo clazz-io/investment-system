@@ -14,6 +14,11 @@
     {% if query %}<a href="/research">回到当前</a>{% endif %}
   </form>
 </div>
+<nav class="topic-summary research-tools" aria-label="公司研究">
+  {% if local_research %}<a href="/research/pools{{ query }}">公司研究队列</a>{% endif %}
+  <a href="/research/opportunities">估值情景比较</a>
+  {% if local_research %}<a href="/research/reviews{{ query }}">公告与指标复核</a>{% endif %}
+</nav>
 {% if board.industries %}
 <dl class="metrics card research-metrics">
   <div><dt>研究目录</dt><dd>{{ board.industries|length }} 个行业 · {{ board.segment_count }} 个细分板块</dd></div>

@@ -1,0 +1,168 @@
+{
+  "as_of": "2025-01-03T08:00:00+00:00",
+  "fiscal_year_end": "2024-12-31",
+  "companies": [
+    {
+      "source": "synthetic fixture",
+      "locator": "appendix 1",
+      "known_at": "2025-01-03T08:00:00+00:00",
+      "exchange": "SZSE",
+      "code": "000001",
+      "currency": "CNY",
+      "period_end": "2024-12-31",
+      "diluted_shares": "10",
+      "non_operating_assets": "10",
+      "debt": "5",
+      "minority_interest": "5",
+      "parent_profit": "-1",
+      "scenarios": {
+        "bear": {
+          "fcff": [
+            "8",
+            "8",
+            "8"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        },
+        "base": {
+          "fcff": [
+            "10",
+            "10",
+            "10"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        },
+        "bull": {
+          "fcff": [
+            "12",
+            "12",
+            "12"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        }
+      },
+      "quote": {
+        "source": "synthetic fixture",
+        "locator": "appendix 1",
+        "known_at": "2025-01-03T08:00:00+00:00",
+        "at": "2025-01-03T08:00:00+00:00",
+        "currency": "CNY",
+        "price": "10"
+      }
+    },
+    {
+      "source": "synthetic fixture",
+      "locator": "appendix 1",
+      "known_at": "2025-01-03T08:00:00+00:00",
+      "exchange": "HKEX",
+      "code": "00001",
+      "currency": "CNY",
+      "period_end": "2024-12-31",
+      "diluted_shares": "10",
+      "non_operating_assets": "10",
+      "debt": "5",
+      "minority_interest": "5",
+      "parent_profit": "-1",
+      "scenarios": {
+        "bear": {
+          "fcff": [
+            "8",
+            "8",
+            "8"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        },
+        "base": {
+          "fcff": [
+            "10",
+            "10",
+            "10"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        },
+        "bull": {
+          "fcff": [
+            "12",
+            "12",
+            "12"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        }
+      },
+      "quote": {
+        "source": "synthetic fixture",
+        "locator": "appendix 1",
+        "known_at": "2025-01-03T08:00:00+00:00",
+        "at": "2025-01-03T08:00:00+00:00",
+        "currency": "HKD",
+        "price": "11"
+      },
+      "fx": {
+        "source": "synthetic fixture",
+        "locator": "appendix 1",
+        "known_at": "2025-01-03T08:00:00+00:00",
+        "at": "2025-01-03T08:00:00+00:00",
+        "from": "CNY",
+        "to": "HKD",
+        "rate": "1.1"
+      }
+    },
+    {
+      "source": "synthetic fixture",
+      "locator": "appendix 1",
+      "known_at": "2025-01-03T08:00:00+00:00",
+      "exchange": "SSE",
+      "code": "600001",
+      "currency": "CNY",
+      "period_end": "2024-12-31",
+      "diluted_shares": "10",
+      "non_operating_assets": "10",
+      "debt": null,
+      "minority_interest": "5",
+      "parent_profit": "-1",
+      "scenarios": {
+        "bear": {
+          "fcff": [
+            "8",
+            "8",
+            "8"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        },
+        "base": {
+          "fcff": [
+            "10",
+            "10",
+            "10"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        },
+        "bull": {
+          "fcff": [
+            "12",
+            "12",
+            "12"
+          ],
+          "wacc": "0.1",
+          "terminal_growth": "0"
+        }
+      },
+      "quote": {
+        "source": "synthetic fixture",
+        "locator": "appendix 1",
+        "known_at": "2025-01-03T08:00:00+00:00",
+        "at": "2025-01-03T08:00:00+00:00",
+        "currency": "CNY",
+        "price": "10"
+      }
+    }
+  ]
+}

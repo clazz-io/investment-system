@@ -118,6 +118,18 @@ updated: {updated}
         self.assertNotIn("000001", members)
         self.assertEqual(3, len(members))
 
+    def test_research_pool_does_not_expand_markdown_freeze(self):
+        from datetime import datetime, timezone
+        from investment_ledger.research_pools import preview, save
+        doc, receipt = preview(json.dumps({
+            "pool": "synthetic", "version": 1, "source": "fixture",
+            "members": [{"exchange": exchange, "code": "99", "name": "research only",
+                         "group": "core", "stage": "research"} for exchange in ("SZSE", "HKEX")],
+        }))
+        save(self.conn, doc, receipt, datetime(2026, 8, 1, tzinfo=timezone.utc))
+        result = self.freeze(self.write_watchlist())
+        self.assertEqual({"601567", "000682", "0941.HK"}, {item.symbol for item in result.members})
+
     def test_ambiguous_normalized_name_to_a_or_h_symbol_fails_closed(self) -> None:
         watchlist = self.write_watchlist(extra="""
 ## 买入区

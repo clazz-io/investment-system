@@ -5,6 +5,8 @@
 
 ## 基本面研究
 
+公司研究工作流覆盖研究池版本管理、三年估值比较、持仓复核和公告复核。进入本机「产业研究」查看公司队列及复核事项，或按 [M1–M4 命令说明](docs/cli.md#公司研究工作流)操作。[合成输入](examples/synthetic/research)可用于独立测试库。
+
 打开只读 Web 的「产业研究」或运行 `ledger research overview --db DB --as-of YYYY-MM-DD --format markdown`，可对照各板块的取证进度、原文复核和公司年报勾稽。行业总览、预研方向与专题观察分开统计。[复核登记方法](docs/industry-research-workflow.md#指标复核与修订)
 
 用 `ledger research refresh --db DB --dry-run` 预览公开序列更新。每家公司的合并数据与分项勾稽分开核对，通过后可展开三情景估值模板。[采集与估值说明](docs/industry-research-workflow.md#更新公开数据)

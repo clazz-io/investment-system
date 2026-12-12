@@ -187,3 +187,19 @@ form button:focus-visible, a:focus-visible {
   .topic-table .table { min-width: 520px; }
 }
 .research-row pre { max-width: 100%; overflow: auto; padding: 10px; font-size: 13px; }
+
+.research-tools { margin: 12px 0 18px; }
+.research-detail, .research-input { overflow-wrap: anywhere; }
+.research-detail h2, .research-detail h3 { margin: 0; }
+.research-detail pre { max-width: 100%; overflow-x: auto; }
+.research-input textarea {
+  display: block;
+  width: 100%;
+  min-height: 9rem;
+  resize: vertical;
+  margin: 8px 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px;
+  font: 13px/1.5 ui-monospace, monospace;
+}
