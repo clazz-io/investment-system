@@ -183,6 +183,120 @@ class WebConsoleTests(AppFixture):
                 self.assertEqual(200, response.status_code)
                 self.assertTrue(response.content)
 
+    def seed_watchlist(self):
+        folder = self.root / "journal" / "watchlists"
+        folder.mkdir(parents=True)
+        path = folder / "sample-watchlist-2026-01-02.md"
+        path.write_text("""---
+title: 合成专题
+updated: 2026-01-02
+available_at: 2026-01-02T16:00:00+08:00
+---
+## 股票池漏斗
+| 优先级 | 标的 | 研究分类 | 证据截止日期 | 核心逻辑与待核查问题 | 状态 | 下次复核 |
+|---|---|---|---|---|---|---|
+| S-01 | 合成甲 `002001` | 成长 | 未核查 | 订单 <script> | 观察 | 2026-01-09 |
+| A-02 | 合成乙 `00100.HK` | 成长 | 未核查 | 回款 | 观察 | 2026-01-09 |
+## 产业链观察分组
+| 分组 | 成员 |
+|---|---|
+| 组一 | 合成甲、合成乙 |
+## 催化与证伪
+| 假设 | 反例 |
+|---|---|
+| 放量 | 退单 |
+""", encoding="utf-8")
+        return path
+
+    def test_research_overview_separates_rules_from_observations(self):
+        self.seed_watchlist()
+        self.assertEqual(401, self.client.get("/research").status_code)
+        self.login()
+        self.assertIn('href="/research"', self.client.get("/").text)
+        page = self.client.get("/research?as_of=2026-12-11")
+        self.assertEqual(200, page.status_code)
+        for label in ("3 个行业", "3 个细分板块", "8 家公司", "中国飞鹤", "有色金属", "电网设备",
+                      "6 类通用模板", "科技成长", "复核条件", "合成专题", "初筛未核验",
+                      "尚无观测期", "同口径终端零售销量", "/research/grid?as_of="):
+            self.assertIn(label, page.text)
+
+    def test_research_overview_selects_historical_edition(self):
+        self.login()
+        early = self.client.get("/research?as_of=2026-12-04")
+        self.assertIn("尚无生效的行业研究框架", early.text)
+        self.assertNotIn("伊利股份", early.text)
+        first = self.client.get("/research?as_of=2026-12-05T05:24:00Z")
+        self.assertIn("7 家公司", first.text)
+        self.assertIn("伊利股份", first.text)
+        self.assertNotIn("中国飞鹤", first.text)
+
+    def test_review_board_separates_local_groups_and_historical_coverage(self):
+        source = self.seed_watchlist()
+        source.rename(source.with_name("consumer-electronics-watchlist-2026-01-02.md"))
+        topic = source.with_name("consumer-electronics-watchlist-2026-01-02.md")
+        topic.write_text(topic.read_text().replace("组一", "光学与视觉"))
+        self.assertEqual(401, self.client.get("/api/v1/research/overview").status_code)
+        self.login()
+        earlier = self.client.get("/research?as_of=2026-12-11")
+        self.assertNotIn("预研方向", earlier.text)
+        self.assertNotIn('href="/research/electronics', earlier.text)
+        self.assertEqual(404, self.client.get("/research/electronics?as_of=2026-12-11").status_code)
+        page = self.client.get("/research?as_of=2026-12-13")
+        for value in ("4 个行业", "8 个细分板块", "专题观察 2 只", "0 / 25", "复核清单", "预研方向"):
+            self.assertIn(value, page.text)
+        api = self.client.get("/api/v1/research/overview?as_of=2026-12-13")
+        self.assertEqual(8, api.json()["company_count"])
+        self.assertNotIn("合成甲", api.text)
+        self.assertEqual(405, self.client.post("/api/v1/research/overview").status_code)
+        page = self.client.get("/research/electronics?as_of=2026-12-13&segment=optics")
+        for value in ("合成甲", "合成乙", "镜头与模组出货", "待取证", "估值前提", "风险检查", "缺产品年报"):
+            self.assertIn(value, page.text)
+        self.assertNotIn("量产转换", page.text)
+        self.assertNotIn("合成甲", self.client.get("/research/grid?as_of=2026-12-13").text)
+
+    def test_private_topic_visible_only_after_registration(self):
+        self.seed_watchlist()
+        path = "/research/watchlist/sample"
+        self.assertEqual(401, self.client.get(path).status_code)
+        self.login()
+        for entry in ("/", "/research", "/research/consumer", "/research/aluminum"):
+            self.assertNotIn("合成专题", self.client.get(entry, params={"as_of": "2026-01-01"}).text)
+            page = self.client.get(entry, params={"as_of": "2026-01-02"})
+            self.assertIn(path + "?as_of=2026-01-02", page.text)
+        before = self.client.get(path, params={"as_of": "2026-01-02T07:59:59Z"})
+        self.assertEqual(404, before.status_code)
+        page = self.client.get(path, params={"as_of": "2026-01-02T08:00:00Z"})
+        self.assertEqual(200, page.status_code)
+        for value in ("合成专题", "未核验", "组一", "退单", "2026-01-09", "订单 &lt;script&gt;",
+                      "/api/v1/research/companies/002001.SZ", "/api/v1/research/companies/00100.HK"):
+            self.assertIn(value, page.text)
+        self.assertNotIn("订单 <script>", page.text)
+        self.assertIn("已到期", self.client.get(path, params={"as_of":"2026-01-10"}).text)
+        self.assertEqual([], self.client.get("/api/v1/research/evidence").json())
+
+    def test_private_topic_uses_visible_edition_and_ignores_invalid_files(self):
+        source = self.seed_watchlist()
+        newer = source.with_name("sample-watchlist-2026-01-05.md")
+        newer.write_text(source.read_text().replace("合成专题", "修订专题").replace("2026-01-02", "2026-01-05"))
+        self.login()
+        path = "/research/watchlist/sample"
+        self.assertIn("合成专题", self.client.get(path, params={"as_of":"2026-01-03"}).text)
+        self.assertIn("修订专题", self.client.get(path, params={"as_of":"2026-01-06"}).text)
+        newer.write_text("invalid")
+        source.unlink()
+        source.symlink_to(self.root / "web-secret")
+        self.assertEqual(404, self.client.get(path).status_code)
+        self.assertEqual(200, self.client.get("/").status_code)
+
+    def test_demo_does_not_load_private_topics(self):
+        self.seed_watchlist()
+        app = create_app(db_path=self.db_path, demo=True, bootstrap_token=self.TOKEN)
+        with TestClient(app, base_url="http://127.0.0.1:8787") as client:
+            client.post("/api/v1/session", json={"token": self.TOKEN})
+            self.assertNotIn("合成专题", client.get("/").text)
+            self.assertNotIn("合成专题", client.get("/research").text)
+            self.assertEqual(404, client.get("/research/watchlist/sample").status_code)
+
     def test_sector_board_page_and_api(self) -> None:
         from investment_ledger.analysis import analyze_all_sectors, register_sectors
         from decimal import Decimal

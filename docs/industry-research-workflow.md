@@ -10,13 +10,74 @@
 
 父级说明研究方向。子板块负责指标和验证口径。公司观察应能回指具体业务和已核对的来源。只有足够证据时，报告才描述假设获得何种支持；若证据相互冲突、期间不匹配或仅有代理指标，保留限制并指出还需取什么数。
 
-当前支持的路径为有色金属 → 电解铝、电力设备 → 电网设备、消费 → 乳制品。消费初始个案为伊利股份液体乳。商超、白酒和其他消费子板块仍需各自定义假设、指标与来源。
+## 研究总览与边界
+
+[第五版目录](../config/research-strategies-v5.json)包含四个行业、八个细分板块和 25 项复核指标。前三个行业沿用八家目录公司。产品年报勾稽按证券代码去重，一期勾稽通过仍可能缺少可比年度。指标复核、经营披露、官方序列和公司年报各自计数，互相不能替代。
+
+| 行业 | 研究单元 | 系统可从本库读取 | 仍需复核 |
+|---|---|---|---|
+| 有色金属 | 电解铝 | 3 条官方序列、产品年报、显式成本情景 | 同期同税基成本、自供与外购、库存迁移。情景价差不能替代实际利润 |
+| 电力设备 | 电网设备 | 2 条官方序列、逐包采购与经营财务披露 | 逐项核对签约、交付、验收和收款 |
+| 消费 | 乳制品 | 年度产销存、产品财报勾稽、公司证据检索 | 同渠道终端动销、营运资金和再投资 |
+| 消费电子 | 精密制造、光学与视觉、AI 眼镜与可穿戴、端侧 AI 芯片与模组、全球化消费品牌 | 分组指标与原文复核，在本机按专题分组映射公司和产品年报 | 从终端销量核对至量产、单位盈利和实际回款。公司名单和初筛数据不进入版本化目录 |
+
+只读 Web 的 `/research` 和 `GET /api/v1/research/overview` 按截止时点选取目录。详情页展示指标定义、来源、公司核验状态、估值前提和风险检查。网页中的日期按上海日末解析。原有 CLI 及行业 JSON 接口的纯日期表示 UTC 日末，跨入口比对请传相同带时区时刻。首次生效前总览无目录，原有三份报告保留早期数据查询能力。
+
+[本机专题](journal.md)仅在本地非演示 HTML 中按目录指定的专题代号和完整分组名匹配。HTML 总览将专题与目录的进度合计并列出两组分项，目录 API 单独计数，未匹配项在总览提示。通用风险模板提供当前检查项。预研方向仅有问题、取数来源、反例和准入条件，单列在总览。宏观指标链接指向相同截止时刻的观测，需另核实新鲜度和传导路径。
+
+## 指标复核与修订
+
+1. 在详情页查看板块和指标名，或查询策略。复制[空白复核卡](../templates/industry-indicator-review.json)到私有目录，按单项、单一范围、单一原件填写。
+2. `industry` 和 `segment` 使用规则中的代号，`indicator` 使用完整指标名。`scope` 固定样本、区域、业务范围、单位及可比口径，报告期末单列 `period_end`。原文填写公开 HTTPS 链接、页码或表格位置和原始 PDF 或 HTML 的 SHA-256。填写带时区的发布时间 `published_at`，仅有发布日期时改用 `published_on`，二者只能填一项。保留原件，录入时只保存摘要和指纹。
+3. `finding` 写出原文事实、可比基数和限制。缺失不补零。`stance` 填写人工判断 `supports`、`challenges` 或 `inconclusive`。`review_due` 按披露节奏填写下次核对日期。无来源时保留待取证。只有核对过原文才传 `--reviewed`。程序校验字段、时间、文件格式与哈希，无法替人验证网页归属和文字解读。
+4. 用明确指定的独立研究库登记。行业、板块、指标、期间、范围和来源链接共同标识回执。相同修订重复提交不覆盖数据。更正相同记录追加 `--revision 1`，此后依次递增。新来源或新期间从 0 开始。事实可见时间采用实际登记时刻，历史查询不会提前看到更正。
+
+```sh
+ledger research strategy electronics --segment optics
+ledger research filing --db DB --card REVIEW.json --original ORIGINAL.pdf --reviewed
+ledger research overview --db DB --as-of "$CUTOFF" --format markdown
+ledger research report electronics --segment optics --db DB --as-of "$CUTOFF" --format markdown
+```
+
+复核清单按范围各自取最新期间，再对照各来源的可见修订。规则指纹变化、同口径冲突、不同范围的方向相反、未经核验或到复核日均需重查。多个来源以最早复核日为准，上海时间到期当日即提示。有效复核包含反例和结论不明，不计作胜率或买入信号。原有行业报告的固定缺口列出模型无法自行回答的问题，人工核对进度单列，不能改写已冻结的公司报告。
+
+每周优先核对有冲突、出现反例、到期的材料。财报期按公司、产品和同口径期间勾稽，检查营运资金及现金流，再核对[分类与估值前提](../framework/Investment-System/decision/stock-analysis-protocol.md)。涉及交易时仍须执行[七闸口](../framework/Investment-System/decision/stock-checklist.md)和[组合风险上限](../framework/Investment-System/portfolio/risk-limits.md)。复核不会创建交易许可、升级观察阶段或自动冻结证据。
+
+## 更新公开数据
+
+在独立研究库显式刷新。用 `--series` 单选或多次指定。联网预览不写库、不留文件，正式刷新前先备份。以下命令中的备份文件名须未使用过。
+
+```sh
+ledger research refresh --db data/private/research.sqlite3 --dry-run
+python scripts/backup_db.py data/private/research.sqlite3 data/private/backups/research-before-refresh.sqlite3
+ledger research refresh --db data/private/research.sqlite3 --archive data/private/research-originals
+```
+
+- 逐项查看 `results`。已收录项标为 `duplicate`。失败、冲突、需人工补充的项目各自列出，其他来源仍继续。保留旧值以及原有到期时间。同一期间的数值变化需复核原件并追加修订。网页查询只读，不触发采集。
+- 行业序列包括国家统计局 A00 旬价、上期所最近周五库存、能源局电网投资和 WITS 上年单一税号出口。嘉峪关氧化铝公告需用 `--bulletin` 提供对应原文网址。电网数据只有图片时，按原有 `research ingest` 流程保存官方图片并人工核对。表中没有投资额就保留缺失。
+- 宏观背景按原表列名和单位核对。核心 CPI、PPI、规上工业增加值和社零取当月同比，固定资产投资取不含农户的累计同比。美国财政部取十年期实际收益率。外汇局中间价由每百美元折算到每美元，原表无发布时间时仅以接收时刻控制可见性，保留待核验。刷新取最新可解析一期，短样本无法支持趋势或因果判断。
+- 每周检查反例、过期项和新公告。财报按新期间登记，原文复核需另行确认。程序不会自动延长有效期、生成正向结论或更改观察池。
+
+## 合并报表与行业估值
+
+合并报表卡用 `issuer_baseline`，沿用公司年报的证券代码、年末、币种、原件哈希、网址和页码。填明购建支出口径 `basis` 和限制 `limits`。本期 `current` 和上年比较数 `prior` 分别填写收入、成本、经营净现金和购建支出。可单独登记 `revenues` 和 `costs`，即使两组都加总相符，缺少成对的产品明细时仍然不能判作产品勾稽通过。经营净现金减购建支出只用于检查现金覆盖情况。[合成卡片和计算回归](../tests/test_issuer_review.py)
+
+网页在合并报表下展示可用的空白模板。也可执行以下两步。先生成绑定两份回执的文件，补足每种情景的假设、依据及失效条件后再测算。新版本需要重新核对。消费电子仅按本机可见且已匹配到研究板块的专题公司使用。
+
+```sh
+ledger research sector-valuation INDUSTRY --symbol SYMBOL --db DB --as-of YYYY-MM-DD --template
+ledger research sector-valuation INDUSTRY --symbol SYMBOL --db DB --as-of YYYY-MM-DD --assumptions INPUT.json
+```
+
+- 输入人民币元和小数比率，所有数值用十进制字符串。`formed_at` 为带时区的实际形成时间，必须在两份回执可见后、查询截止前。三种情景均需给出 `rationale` 和 `invalidation`。
+- 铝业以对外销量乘同税基吨价差，再加其他业务毛利。电网以已签约金额乘当期交付确认比例，再加其他收入。乳业与消费电子以同口径销量乘净单价，再加其他收入。后三类使用对应的综合毛利率。
+- 第一年毛利扣经营费用后，按正营业利润计税，加回非现金费用，再扣购建支出和营运资金增量。第二年起使用显式给出的正常化企业自由现金流。公式为 `EV = (FCFF₁ + FCFF₂ / (WACC − g)) / (1 + WACC)`。若正常化现金流非正，企业价值留空。折现率须大于永续增长率。该简化模型没有股权桥接，乳业详细模型仍单列。
 
 ## 版本与复核
 
 在新的 `config/research-strategies-vN.json` 中追加整套目录快照，保留前版文件。每版设独立生效时间。在修改行业假设、子板块口径或公司映射时，分别递增对应层级的版本号。当前 CLI 的历史查询按截止时间选择已生效的目录快照，绑定所选研究路径的规则指纹。证据修订依靠新的回执版本及实际接收时间。这样可分别复核“当时怎么研究”和“当时知道什么”。
 
-跟踪频率用于下一次取数与复核。当前数据由用户显式导入。原文暂缺、来源不可核实或统计口径变更时，在报告中记录缺口；跨公司、跨产品及跨期间的数值分别处理。更换研究规则时保留合成反例，验证不完整证据、相反证据和历史截止查询。
+跟踪频率用于下一次取数与复核。公开序列可批量刷新，公司卡片和研判由研究者复核后登记。原文暂缺、来源不可核实或统计口径变更时，在报告中记录缺口；跨公司、跨产品及跨期间的数值分别处理。更换研究规则时保留合成反例，验证不完整证据、相反证据和历史截止查询。
 
 ## 消费 → 乳制品 → 伊利股份
 
@@ -39,6 +100,19 @@ ledger research report consumer --segment dairy --symbol 600887.SH --db research
 ledger research filing --db research.sqlite3 --card annual.json --original annual.pdf --reviewed
 ledger research company --symbol 600887.SH --db research.sqlite3 --period 2025-12-31 --as-of YYYY-MM-DD --format markdown
 ```
+
+### 分项与合并口径的差额
+
+先查年报附注和合并利润表，使用原文同时列出的收入与成本分组。只有分组层面能够核对时，在 `basis` 中注明分组，在 `undisclosed` 中列出未提供的单项。可在年度产品卡增加 `disclosure`，须填写 `kind` 和原表定位 `locator`。修订时追加新回执，原有年度卡不回填。
+
+| kind | 适用的 product_scope | 核对条件和限制 |
+|---|---|---|
+| `inventory_write_down` | `consolidated` | 按销售成本附注填带符号的 `amount`，费用为正、拨回为负。合并层面只计一次。分项及独立调整必须精确合计，保留未调整差额。单品利润归因和逐产品估值不分摊该项 |
+| `rounded_wan` | `consolidated` | 仅适用原表为万元、保留两位小数的披露。产品行换算为元，`total_wan` 保留原表万元合计。逐行检查列示精度、合计和合并表四舍五入结果。保留原始元级差额 |
+| `contracts` | `contracts` | 产品合计与合同表 `total` 的收入、成本均相同，另有原文列示的 `lease_revenue` 补足收入差。合并成本减合同表成本只表示范围外余额，租赁成本单列为空 |
+| `unpaired` | `main` | 用 `product` 和 `revenue` 标明未单列成本的收入，另用 `regions` 独立核对主营收入、成本。缺失成本保持为空 |
+
+只有精确勾稽并通过合并基准检查后才提供行业估值模板。原表精度相符、合同表合计相符或分地区交叉验证，均不会消除仍存在的元级差额。[合成表及反例](../tests/test_disclosure_checks.py)
 
 ### 登记与检索公司证据
 

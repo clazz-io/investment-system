@@ -11,7 +11,7 @@ import re
 import unicodedata
 from urllib.parse import urljoin, urlsplit
 from .ids import sha256_bytes
-from urllib.request import HTTPRedirectHandler, build_opener
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zoneinfo import ZoneInfo
 
 MAX_BYTES = 4 * 1024 * 1024
@@ -96,7 +96,8 @@ class NoRedirect(HTTPRedirectHandler):
 
 def fetch(source, url):
     validate_url(source, url)
-    with build_opener(NoRedirect()).open(url, timeout=15) as response:
+    request = Request(url, headers={"User-Agent": "investment-ledger/1.0 (public statistics reader)"})
+    with build_opener(NoRedirect()).open(request, timeout=15) as response:
         data = response.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise ValueError("release exceeds size limit")

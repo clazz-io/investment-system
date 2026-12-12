@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}产业研究总览 · 投资账本{% endblock %}
+{% block content %}
+{% set query = '?as_of=' ~ (board.as_of|urlencode) if request.query_params.get('as_of') else '' %}
+<div class="research-header">
+  <div>
+    <h1>产业研究总览</h1>
+    <span class="muted">截至 {{ cutoff }} · 本库记录</span>
+  </div>
+  <form method="get" action="/research">
+    <label for="history">查看历史</label>
+    <input id="history" type="date" name="as_of" required value="{{ day }}">
+    <button type="submit">查询</button>
+    {% if query %}<a href="/research">回到当前</a>{% endif %}
+  </form>
+</div>
+{% if board.industries %}
+<dl class="metrics card research-metrics">
+  <div><dt>研究目录</dt><dd>{{ board.industries|length }} 个行业 · {{ board.segment_count }} 个细分板块</dd></div>
+  <div><dt>合并报表已核对</dt><dd>{{ board.baselines + board.local_baselines }} / {{ board.company_count + board.local_count }} 家</dd></div>
+  <div><dt>年报披露分组精确勾稽</dt><dd>{{ board.reconciled + board.local_reconciled }} / {{ board.company_count + board.local_count }} 家</dd></div>
+  <div><dt>有效期内已复核指标</dt><dd><a href="#reviews">{{ board.reviewed }} / {{ board.tasks|length }}</a></dd></div>
+</dl>
+<p>目录 {{ board.company_count }} 家公司，勾稽通过 {{ board.reconciled }} 家。{% if board.local_count %}本机专题 {{ board.local_count }} 家，勾稽通过 {{ board.local_reconciled }} 家。{% endif %}
+  {% for status, rows in task_groups.items() %}<a href="#review-{{ status }}">{{ labels[status] }} {{ rows|length }} 项</a> {% endfor %}</p>
+<div class="research-grid">
+{% for key, sector in board.industries.items() %}
+  <section class="card">
+    <div class="research-header">
+      <h2><a href="/research/{{ key }}{{ query }}">{{ sector.name }} →</a></h2>
+      <span class="muted small">{{ '报告观测期 ' ~ sector.data_cutoff if sector.data_cutoff else '报告尚无观测期' }}</span>
+    </div>
+    <p>{{ sector.question }}</p>
+    {% for sid, segment in sector.segments.items() %}
+    <div class="research-row">
+      <div>
+        <a href="/research/{{ key }}{{ query }}#{{ sid }}">{{ segment.name }}</a>
+        {% if segment.companies %}<span class="muted">{{ segment.companies|map(attribute='name')|join('、') }}</span>{% endif %}
+        {% if segment.watch %}<span class="muted">专题观察 {{ segment.watch|length }} 只</span>{% endif %}
+        {% for co in segment.companies + segment.get('watch', []) if co.status == 'unreconciled' and co.disclosure and co.disclosure.kind != 'inventory_write_down' %}
+          <span class="muted">{{ co.name }} · {{ disclosure_summary(co.disclosure)[0] }}</span>
+        {% endfor %}
+      </div>
+      <span class="badge">{{ segment.reviewed }}/{{ segment.checks|length }} 已复核</span>
+    </div>
+    {% endfor %}
+    {% if sector.unmapped %}<p class="error">分组待核对　{{ sector.unmapped|join('、') }}</p>{% endif %}
+    {% if sector.series %}
+    <details>
+      <summary>有效公开序列 {{ sector.verified_series }}/{{ sector.series|length }}</summary>
+      {% for code, item in sector.series.items() %}
+      <p>{{ definitions[code].name }} · {{ {'verified':'有效', 'stale':'已过期', 'missing':'缺失', 'conflict':'冲突', 'unverified':'待核验'}.get(item.status, item.status) }}
+        {% if item.latest_period %} · {{ item.latest_period }}{% endif %}
+        {% if item.review_due %} · {{ item.review_due }} 复核{% endif %}
+        {% if item.collection == 'failed' %} · 最近采集失败{% endif %}</p>
+      {% endfor %}
+    </details>
+    {% endif %}
+    {% if key in ('consumer', 'grid') %}<p class="muted">已核验经营披露 {{ sector.reviewed_filings }} 条</p>{% endif %}
+    <details>
+      <summary>复核条件及报告缺口</summary>
+      <p>{{ sector.review_rule }}</p>
+      <ul>{% for item in sector.missing %}<li>{{ item }}</li>{% endfor %}</ul>
+    </details>
+  </section>
+{% endfor %}
+</div>
+{% else %}<p>该时点尚无生效的行业研究框架。</p>{% endif %}
+{% include "watchlist_links.html" %}
+{% if board.tasks %}
+<section id="reviews" class="card">
+  <h2>复核清单</h2>
+  <p>优先核对冲突、反例和到期资料。已复核仅表示查过原文，包含反例和证据不足的记录。数量不代表行业强弱。</p>
+  {% for status, rows in task_groups.items() %}
+    <details id="review-{{ status }}" class="review-group"{% if status in ('challenges', 'conflict', 'mixed_scope', 'stale', 'changed') %} open{% endif %}>
+      <summary>{{ labels[status] }} · {{ rows|length }} 项　{{ rows[0].action }}</summary>
+      {% for task in rows %}
+      <div class="research-row">
+        <a href="/research/{{ task.industry }}{{ query }}#{{ task.segment }}">{{ task.name }} · {{ task.indicator }}</a>
+        <span>{{ task.source }}{% if task.due %} · {{ task.due }} 复核{% endif %}</span>
+      </div>
+      {% endfor %}
+    </details>
+  {% endfor %}
+</section>
+{% endif %}
+{% if board.pipeline %}
+<section class="card">
+  <h2>预研方向 · {{ board.pipeline|length }} 项</h2>
+  <p>先核对取数口径、反例与公司映射，满足条件后再按版本纳入正式目录。</p>
+  {% for item in board.pipeline %}
+  <details class="review-group">
+    <summary>{{ item.name }}　<span class="muted">{{ item.question }}</span></summary>
+    <p><strong>取数</strong>　{{ item.source }}</p>
+    <p><strong>反例</strong>　{{ item.challenge }}</p>
+    <p><strong>下一步</strong>　{{ item.entry }}</p>
+  </details>
+  {% endfor %}
+</section>
+{% endif %}
+<details class="card">
+  <summary>当前 {{ profiles|length }} 类通用模板 · 用于核对证据和风险</summary>
+  <ul>{% for profile in profiles %}
+    <li><strong>{{ profile.name }}</strong>　{{ profile.risk_checks|join('、') }}</li>
+  {% endfor %}</ul>
+</details>
+{% endblock %}

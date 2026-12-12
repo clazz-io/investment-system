@@ -74,6 +74,9 @@ def strategy(industry, segment=None, symbol=None, *, as_of=None):
         effective_at=edition["effective_at"],
         segments={k: v["name"] for k, v in sector["segments"].items()},
     )
+    for field in ("macro", "valuation"):
+        if field in sector:
+            result[field] = sector[field]
     if symbol and not segment:
         raise ValueError("select a segment before a company")
     if segment is not None:

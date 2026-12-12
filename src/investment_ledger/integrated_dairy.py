@@ -293,7 +293,8 @@ def integrated_report(conn, symbol, cutoff, inputs, path):
     if set(inputs.get("scenarios", {})) != {"bear", "base", "bull"}:
         raise ValueError("expected bear, base and bull assumptions")
     annual = company_report(conn, symbol, cutoff, f"{anchor.year - 1}-12-31")
-    if annual["status"] != "reconciled":
+    if (annual["status"] != "reconciled"
+            or annual["annual"][-1].get("disclosure", {}).get("kind") == "inventory_write_down"):
         raise ValueError("missing reconciled annual accounts")
     card, q = reviewed(conn, "valuation_quarter", symbol, anchor.isoformat(), cutoff)
     new, y = reviewed(conn, "product_ytd", symbol, anchor.isoformat(), cutoff)

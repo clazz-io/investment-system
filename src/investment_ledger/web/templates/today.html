@@ -48,6 +48,15 @@
   </section>
 </div>
 
+{% if board.tasks %}
+<section class="healthbar" aria-label="行业复核">
+  <a href="/research{% if request.query_params.get('as_of') %}?as_of={{ board.as_of|urlencode }}{% endif %}#reviews">行业复核</a>
+  <span>已复核 {{ board.reviewed }}/{{ board.tasks|length }} 项 · 本库</span>
+  {% set task = board.tasks[0] %}
+  <span>{{ labels[task.status] }} · {{ task.name }} · {{ task.indicator }}</span>
+</section>
+{% endif %}
+{% include "watchlist_links.html" %}
 <section class="card" aria-label="持仓">
   <h2>持仓</h2>
   <p>查询日 {{ dashboard.as_of }} · 起始快照 {{ (dashboard.account.snapshot_date if dashboard.account else none) or '—' }}</p>

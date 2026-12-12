@@ -18,7 +18,14 @@ def register_filing(conn, clock, card, raw, revision, reviewed):
     now = clock.now().astimezone(timezone.utc)
     if card.get("raw_sha256") != sha256_bytes(raw):
         raise ValueError("supplied file differs from the cited original")
-    if card.get("kind") in KINDS:
+    subject_type, subject_id = "company", card.get("symbol")
+    if card.get("kind") == "indicator_review":
+        from ...indicator_reviews import check_review
+
+        key, card = check_review(card, raw, now)
+        kind = namespace = "indicator_review"
+        subject_type, subject_id = "segment", card["industry"] + "/" + card["segment"]
+    elif card.get("kind") in KINDS:
         key = check_company_card(card, raw, now)
         kind = card["kind"]
         namespace = kind
@@ -66,7 +73,7 @@ def register_filing(conn, clock, card, raw, revision, reviewed):
             conn.execute(
                 "INSERT INTO documents(document_id,kind,document_key,version,content_markdown,"
                 "content_sha256,created_at,created_by,subject_type,subject_id) "
-                "VALUES(?,?,?,?,?,?,?,?,'company',?)",
+                "VALUES(?,?,?,?,?,?,?,?,?,?)",
                 (
                     stable_id(namespace, key, revision, digest),
                     kind,
@@ -76,15 +83,16 @@ def register_filing(conn, clock, card, raw, revision, reviewed):
                     digest,
                     now.isoformat(),
                     actor.name,
-                    card["symbol"],
+                    subject_type,
+                    subject_id,
                 ),
             )
         audit.record(
             conn,
             actor=actor,
             action="research.filing",
-            subject_type="company",
-            subject_id=card["symbol"],
+            subject_type=subject_type,
+            subject_id=subject_id,
             occurred_at=now.isoformat(),
             detail=dict(key=key, revision=revision, content_sha256=digest),
         )

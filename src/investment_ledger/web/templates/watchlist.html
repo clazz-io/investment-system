@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ topic.title }} · 投资账本{% endblock %}
+{% block content %}
+<article class="watchlist">
+  <a href="/research{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">返回产业研究总览</a>
+  <h1>{{ topic.title }}</h1>
+  <div class="healthbar status-yellow">
+    <strong>专题观察 · 初筛未核验</strong>
+    <span>清单日期 {{ topic.updated }}</span>
+    <span>复核日 {{ topic.due }}{% if day >= topic.due %} · 已到期{% endif %}</span>
+  </div>
+  <p>共 {{ topic.companies|length }} 只，按研究优先级排列。专题独立于主观察池，港股仅供研究。</p>
+  {% if request.path_params.slug == 'consumer-electronics' %}
+  <p>本页保留初筛时的记录。已核对的年报及反例见<a href="/research/electronics?as_of={{ cutoff|urlencode }}">消费电子研究</a>。</p>
+  {% endif %}
+  <nav class="topic-summary" aria-label="研究优先级">
+    {% for tier, count in topic.tiers.items() %}
+    <a href="#tier-{{ tier }}">{{ tier }} 级 · {{ count }} 只</a>
+    {% endfor %}
+    <a href="#notes">研究依据与复核</a>
+  </nav>
+  {% for company in topic.companies %}
+    {% set tier = company.priority.split('-')[0] %}
+    {% if loop.changed(tier) %}<h2 id="tier-{{ tier }}">{{ tier }} 级</h2>{% endif %}
+    <section class="topic-row">
+      <div><span class="muted num">{{ company.priority }}</span> <strong>{{ company.name }}</strong><br>
+        <a class="num" href="/api/v1/research/companies/{{ company.code }}?as_of={{ cutoff|urlencode }}" aria-label="{{ company.name }} 公司产品分析（JSON）">{{ company.code }}</a>
+      </div>
+      <div>{% if company.group %}<strong>{{ company.group }}</strong> · {% endif %}{{ company.category }}<br>{{ company.question }}</div>
+      <div class="muted"><span>证据 {{ company.evidence }}</span> <span>{{ company.due }} 复核</span></div>
+    </section>
+  {% endfor %}
+  <h2 id="notes">研究依据与复核</h2>
+  {% for heading, section in topic.sections.items() %}
+  <details class="card"{% if heading == "催化与证伪" %} open{% endif %}>
+    <summary>{{ heading }}</summary>
+    {% for line in section.before %}<p>{{ line }}</p>{% endfor %}
+    {% if section.headers %}
+    <div class="topic-table">
+      <table class="table">
+        <thead><tr>{% for header in section.headers %}<th scope="col">{{ header }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for row in section.rows %}<tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    {% endif %}
+    {% for line in section.after %}<p>{{ line }}</p>{% endfor %}
+  </details>
+  {% endfor %}
+</article>
+{% endblock %}

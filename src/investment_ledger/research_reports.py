@@ -4,6 +4,68 @@ from .macro_models import load_research_registry
 from .research_sources import SOURCES
 
 
+REVIEW_LABELS = {
+    "mixed_scope": "口径待拆分",
+    "conflict": "来源冲突", "challenges": "有反例", "changed": "规则已更新", "stale": "已到复核日",
+    "unverified": "待核验", "inconclusive": "证据不足", "missing": "待取证", "supports": "有支持材料",
+}
+
+
+def disclosure_summary(check):
+    """State exactly which reconciliation succeeded, independently of valuation eligibility."""
+    if check["kind"] == "contracts":
+        return ("合同表一致，成本待拆",
+                f"合同分项合计与合同表相符。另有经营租赁收入 {check['lease_revenue']} 元，"
+                f"合并成本减合同表成本为 {check['cost_outside_table']} 元。该差额不能认定为租赁成本。")
+    if check["kind"] == "rounded_wan":
+        return ("披露精度一致", "分项之和等于万元表合计。元表四舍五入至 0.01 万元后与其一致，保留原始元差额。")
+    if check["kind"] == "unpaired":
+        return ("分项成本未单列",
+                f"主营收入与成本分别加总相符，分地区表也相符。{check['product']}收入 {check['revenue']} 元，"
+                "未单列对应成本，保留为空。")
+    return ("存货调整单列", f"合并成本含原文列示的存货撇减或拨回 {check['amount']} 元。负数表示拨回，未分摊到产品。")
+
+
+def review_lines(segments):
+    lines = []
+    for sub in segments.values():
+        lines.extend(["", f"### {sub['name']}", "", sub["hypothesis"], "", f"复核条件　{sub['challenge']}", ""])
+        for row in sub["checks"]:
+            lines.append(f"- {row['indicator']} · {REVIEW_LABELS[row['status']]} · {row['basis']} · "
+                         f"{row['frequency']} · {row['source']}")
+            for item in row["receipts"]:
+                lines.append(f"  - {item['period_end']} · {item['scope']} · {item['finding']} · "
+                             f"{item['verification_status']} · {item['locator']} · {item['source_url']} · "
+                             f"复核日 {item['review_due']} · 修订 {item['revision']}")
+    return lines
+
+
+def overview_markdown(board):
+    lines = ["# 行业研究与复核", "", f"截至 {board['as_of']} · {len(board['industries'])} 个行业 · "
+             f"{board['segment_count']} 个细分板块 · {board['company_count']} 家目录公司",
+             f"合并报表已核对 {board['baselines']} 家，产品勾稽通过 {board['reconciled']} 家。",
+             f"有效期内已复核 {board['reviewed']}/{len(board['tasks'])} 项。复核进度不代表投资价值。"]
+    for sector in board["industries"].values():
+        lines.extend(["", f"## {sector['name']}", "", sector["question"], sector["review_rule"]])
+        for item in sector["macro"].values():
+            lines.append(f"- {item['name']} · {item['period_end'] or '缺失'} · {item['question']}")
+        if sector["valuation"]:
+            lines.append(sector["valuation"])
+        lines.append("风险复核　" + "、".join(sector["risk_checks"]))
+        lines.extend(review_lines(sector["segments"]))
+        for sub in sector["segments"].values():
+            for company in sub["companies"]:
+                lines.append(f"- {company['name']} · {company['scope']} · 产品年报 "
+                             f"{company['period_end'] or '缺失'} · {company['status']}")
+                if company["disclosure"]:
+                    lines.append("  - " + disclosure_summary(company["disclosure"])[1])
+    if board["pipeline"]:
+        lines.extend(["", "## 预研方向", ""])
+        for row in board["pipeline"]:
+            lines.append(f"- {row['name']} · {row['question']} · {row['source']} · {row['entry']}")
+    return "\n".join(lines)
+
+
 def markdown(report, title):
     lines = [
         f"# {title}",
@@ -39,6 +101,7 @@ def markdown(report, title):
             )
         if not health["history"]:
             lines.append("未取得可用观测。")
+    lines.extend(review_lines(report.get("reviews", {})))
     for path in report.get("strategies", []):
         sub = path["segment"]
         target = path["target"]
@@ -151,27 +214,58 @@ def company_markdown(report):
     lines = [
         f"# {report['symbol']} 公司产品分析",
         "",
-        f"会计期 {report['period_end'] or '缺失'}，查询截止 {report['as_of']}。金额表以亿元人民币显示，勾稽使用原始元数。",
+        f"产品表会计期 {report['period_end'] or '缺失'}，查询截止 {report['as_of']}。金额表以亿元人民币显示，勾稽使用原始元数。",
         "",
-        "## 产品及报表勾稽",
     ]
+    base = report.get("baseline", {})
+    if base.get("status") == "verified":
+        lines.extend([f"## {base['period_end']} 合并报表", "",
+                      "| 期间 | 营收 | 成本 | 毛利率 | 经营净现金 | 购建支出 | 扣除支出后 |",
+                      "|---|---:|---:|---:|---:|---:|---:|"])
+        for label, row in [("本年", base["current"]), ("上年比较数", base["prior"])]:
+            lines.append(f"| {label} | {yi(row['revenue'])} | {yi(row['cost'])} | {pct(row['gross_margin_pct'])} | "
+                         f"{yi(row['operating_cash'])} | {yi(row['capex'])} | {yi(row['cash_after_capex'])} |")
+        lines.extend(["", f"[{base['locator']}]({base['source_url']}) · {base['basis']}。{base['limits']}", ""])
+    lines.append("## 产品及报表勾稽")
     for a in report["annual"]:
         lines.extend(
             ["", f"### {a['period_end']}", "", "| 口径 | 收入 | 成本 | 毛利 |", "|---|---:|---:|---:|"]
         )
+        check = a.get("disclosure")
+        supplemental = []
+        if check and check["kind"] == "inventory_write_down":
+            supplemental.append(("存货撇减或拨回（集团调整）",
+                                 dict(revenue=None, cost=check["amount"], gross_profit=-Decimal(check["amount"]))))
+        elif check and check["kind"] == "unpaired":
+            supplemental.append((check["product"], dict(revenue=check["revenue"], cost=None, gross_profit=None)))
+        elif check and check["kind"] == "contracts":
+            supplemental.append(("合同表合计", check["total"]))
+            supplemental.append(("另列经营租赁", dict(revenue=check["lease_revenue"], cost=None, gross_profit=None)))
         for name, r in [
             *a["products"].items(),
+            *supplemental,
             ("主营业务合计", a["main"]),
             ("其他业务", a["other_business"]),
             ("合并营业收入及成本", a["consolidated"]),
         ]:
             if r is None:
                 continue
-            lines.append(f"| {name} | {yi(r['revenue'])} | {yi(r['cost'])} | {yi(r['gross_profit'])} |")
+            revenue = "不适用" if r["revenue"] is None else yi(r["revenue"])
+            lines.append(f"| {name} | {revenue} | {yi(r['cost'])} | {yi(r['gross_profit'])} |")
         lines.append("")
+        if check:
+            label, explanation = disclosure_summary(check)
+            lines.extend([f"- {label} · {check['locator']}。{explanation}"])
         target = "主营" if a["main"] is not None else "合并"
+        detail = "产品合计"
+        if check and check["kind"] == "inventory_write_down":
+            detail = "含存货调整的合计"
+        if check and check["kind"] == "unpaired":
+            detail = "仅已配对的产品合计"
+        if check and check["kind"] == "contracts":
+            detail = "合同表合计"
         for name, k in [
-            (f"产品合计减{target}", "product_gap"),
+            (f"{detail}减{target}", "product_gap"),
             ("主营及其他业务减合并", "statement_gap"),
         ]:
             d = a[k]

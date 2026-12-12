@@ -5,9 +5,13 @@
 
 ## 基本面研究
 
+打开只读 Web 的「产业研究」或运行 `ledger research overview --db DB --as-of YYYY-MM-DD --format markdown`，可对照各板块的取证进度、原文复核和公司年报勾稽。行业总览、预研方向与专题观察分开统计。[复核登记方法](docs/industry-research-workflow.md#指标复核与修订)
+
+用 `ledger research refresh --db DB --dry-run` 预览公开序列更新。每家公司的合并数据与分项勾稽分开核对，通过后可展开三情景估值模板。[采集与估值说明](docs/industry-research-workflow.md#更新公开数据)
+
 先查看行业框架，再选择细分板块，最后确定跟踪公司。用 `ledger research strategy consumer` 查看行业问题，追加 `--segment dairy` 查看乳业假设、指标和复核条件，再追加 `--symbol 600887.SH` 查看伊利股份的取数边界。可用 `--as-of` 选择当时有效的规则。规则属于研究计划，指标频率表示期望复核节奏，实际数据期以报告为准。
 
-在独立研究库中用 `ledger research filing --db DB --card CARD.json --original ANNUAL.pdf --reviewed` 登记已核对的年报原文。用 `ledger research report consumer --segment dairy --symbol 600887.SH --db DB --as-of YYYY-MM-DD --format markdown` 复算。CLI 与只读 Web 使用同一份行业清单。电解铝和电网设备的原有研究命令仍可使用。[三级研究流程](docs/industry-research-workflow.md) · [版本化规则](config/research-strategies-v1.json) · [里程碑验收记录](docs/research-verification.md)
+在独立研究库中用 `ledger research filing --db DB --card CARD.json --original ANNUAL.pdf --reviewed` 登记已核对的年报原文。用 `ledger research report consumer --segment dairy --symbol 600887.SH --db DB --as-of YYYY-MM-DD --format markdown` 复算。CLI 与只读 Web 使用同一份行业清单。电解铝和电网设备的原有研究命令仍可使用。[三级研究流程](docs/industry-research-workflow.md) · [版本化规则](config/research-strategies-v5.json) · [里程碑验收记录](docs/research-verification.md)
 
 使用 `ledger research company --symbol SYMBOL --db DB --as-of YYYY-MM-DD --format markdown` 查看公司级产品收入、成本、毛利勾稽，以及量价结构、市场需求与竞争证据。[输入口径和复算方法](docs/industry-research-workflow.md#公司级产品分析)
 

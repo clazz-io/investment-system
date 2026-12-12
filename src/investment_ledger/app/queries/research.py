@@ -91,3 +91,50 @@ def source_health(conn, sid, as_of):
         review_due=str(due) if due else None,
         publication_schedule="unknown" if not latest else SOURCES[sid].cadence,
     )
+
+
+def indicator_progress(conn, industry, cutoff, segment_id=None):
+    """Only latest revisions visible at the query instant, grouped by the mandate at that time."""
+    from collections import defaultdict
+
+    from ...indicator_reviews import assessment
+    from ...research_strategy import edition_at, strategy
+    from ..calendar import now_shanghai, register_utc_clock
+
+    instant = _as_of(cutoff)
+    edition = edition_at(instant)
+    spec = edition and edition["industries"].get(industry)
+    if not spec:
+        raise ValueError("no industry mandate at this cutoff")
+    if segment_id is not None and segment_id not in spec["segments"]:
+        raise ValueError("segment outside selected industry")
+    register_utc_clock(conn)
+    rows = conn.execute(
+        "SELECT document_key, version, content_markdown, created_at, content_sha256 FROM documents "
+        "WHERE kind='indicator_review' AND utc_instant(created_at)<=utc_instant(?) "
+        "AND subject_type='segment' AND subject_id GLOB ? ORDER BY document_key, version",
+        (instant.isoformat(), industry + "/*"),
+    )
+    latest = {row["document_key"]: row for row in rows}
+    grouped = defaultdict(list)
+    for row in latest.values():
+        card = json.loads(row["content_markdown"])
+        if card["industry"] == industry:
+            grouped[card["segment"], card["indicator"]].append(dict(
+                card, recorded_at=row["created_at"], receipt=row["content_sha256"], revision=row["version"]
+            ))
+    day = now_shanghai(instant).date().isoformat()
+    segments = {}
+    for sid, sub in spec["segments"].items():
+        if segment_id is not None and sid != segment_id:
+            continue
+        rules = strategy(industry, sid, as_of=instant)
+        checks = [
+            dict(indicator=label, basis=basis, frequency=frequency, source=source,
+                 **assessment(grouped[sid, label], rules["rules_hash"], day))
+            for label, basis, frequency, source in sub["indicators"]
+        ]
+        segments[sid] = dict(name=sub["name"], version=sub["version"], scope=sub["scope"],
+                             hypothesis=sub["hypothesis"], challenge=sub["challenge"], checks=checks,
+                             rules_hash=rules["rules_hash"])
+    return segments

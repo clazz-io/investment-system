@@ -1,7 +1,7 @@
 """Annual product accounting and retail-market evidence, both in their disclosed scopes."""
 
 from datetime import date
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 import re
 
@@ -14,7 +14,8 @@ from .macro_models import canonical_observation_hash
 FIELDS = ("revenue", "cost", "gross_profit")
 DRIVERS = {"revenue": ("volume", "price", "mix"), "cost": ("volume", "materials_and_mix")}
 MARKET_METRICS = {"own_share_pct", "peer_share_pct", "market_retail_cny", "births_10k"}
-KINDS = ("company_accounts", "company_market", "valuation_interim", "valuation_quarter", "product_ytd")
+KINDS = ("company_accounts", "company_market", "valuation_interim", "valuation_quarter", "product_ytd",
+         "issuer_baseline")
 
 
 def required_text(obj, field):
@@ -70,6 +71,9 @@ def check_company_card(card, raw, now):
         or not period <= published <= now.date()
     ):
         raise ValueError("unexpected or unpublished statement period")
+    if card["kind"] == "issuer_baseline":
+        from .issuer_review import validate_baseline
+        return validate_baseline(card)
     if card["kind"] in ("valuation_quarter", "product_ytd"):
         from .integrated_dairy import check_filing
 
@@ -98,7 +102,7 @@ def check_company_card(card, raw, now):
         raise ValueError("annual accounts require CNY yuan")
     required_text(card, "basis")
     scope = card.get("product_scope", "main")
-    if scope not in ("main", "consolidated"):
+    if scope not in ("main", "consolidated", "contracts"):
         raise ValueError("unsupported product scope")
     pair(card.get("consolidated"))
     if scope == "main":
@@ -138,7 +142,67 @@ def check_company_card(card, raw, now):
     for key in ("gaps", "notes"):
         if not isinstance(card.get(key, []), list) or not all(isinstance(x, str) for x in card.get(key, [])):
             raise ValueError(f"invalid {key}")
+    if "disclosure" in card or scope == "contracts":
+        annual(card)  # Validate supplementary evidence before registering a revision.
     return stable_id("annual-products", symbol, period.isoformat())
+
+
+def _disclosure(card, products, target, gap):
+    """Check a second published total without treating a residual as an observed cost."""
+    scope = card.get("product_scope", "main")
+    if "disclosure" not in card and scope != "contracts":
+        return None
+    evidence = card.get("disclosure")
+    if not isinstance(evidence, dict):
+        raise ValueError("expected a disclosure with an original table locator")
+    kind = required_text(evidence, "kind")
+    locator = required_text(evidence, "locator")
+    check = dict(kind=kind, locator=locator)
+    if kind == "inventory_write_down" and scope == "consolidated":
+        # Positive for expense, negative for reversal. Never allocate to a product.
+        if set(evidence) != {"kind", "locator", "amount"}:
+            raise ValueError("expected only the signed charge or reversal")
+        amount = number(evidence["amount"], signed=True)
+        return dict(check, amount=amount, before_adjustment=gap.copy())
+    if kind == "rounded_wan" and scope == "consolidated":
+        # The original table has two decimals in ten-thousand yuan (one step = 100 yuan).
+        if set(evidence) != {"kind", "locator", "total_wan"}:
+            raise ValueError("expected reported total in ten-thousand yuan")
+        total_wan = evidence["total_wan"]
+        if not isinstance(total_wan, dict) or set(total_wan) != {"revenue", "cost"}:
+            raise ValueError("expected only revenue and cost in the original unit")
+        rounded_total = pair(total_wan)
+        for key in ("revenue", "cost"):
+            shown = rounded_total[key] * 10000
+            expected = target[key].quantize(Decimal("1E2"), rounding=ROUND_HALF_UP)
+            if (any(row[key] % 100 for row in products.values())
+                    or shown != expected or target[key] + gap[key] != shown):
+                raise ValueError("detail or reported total disagrees at disclosure precision")
+        return dict(check, total_wan=rounded_total, step_cny="100")
+    if kind == "contracts" and scope == "contracts":
+        if set(evidence) != {"kind", "locator", "total", "lease_revenue"}:
+            raise ValueError("expected contract totals and independently disclosed lease revenue")
+        if not isinstance(evidence["total"], dict) or set(evidence["total"]) != {"revenue", "cost"}:
+            raise ValueError("expected only contract revenue and cost")
+        total = pair(evidence["total"])
+        rent = number(evidence["lease_revenue"])
+        if rent <= 0 or total["revenue"] + rent != target["revenue"] or any(
+            total[k] != target[k] + gap[k] for k in FIELDS
+        ):
+            raise ValueError("contract details or separate revenue do not tie")
+        return dict(check, total=total, lease_revenue=rent, cost_outside_table=-gap["cost"], lease_cost=None)
+    if kind == "unpaired" and scope == "main":
+        if set(evidence) != {"kind", "locator", "product", "revenue", "regions"}:
+            raise ValueError("expected separate revenue and regional cross-check")
+        label = required_text(evidence, "product")
+        revenue = number(evidence["revenue"])
+        regions = evidence["regions"]
+        if (not isinstance(regions, dict) or len(regions) < 2 or label in products or revenue <= 0
+                or revenue != -gap["revenue"] or gap["cost"] != 0
+                or any(sum(pair(r)[k] for r in regions.values()) != target[k] for k in FIELDS)):
+            raise ValueError("independent totals do not match the main business")
+        return dict(check, product=label, revenue=revenue, cost=None, regions=regions)
+    raise ValueError("unexpected disclosure type or scope")
 
 
 def annual(card):
@@ -151,6 +215,12 @@ def annual(card):
         target = main
         statement_gap = {k: main[k] + other[k] - group[k] for k in FIELDS}
     product_gap = {k: sum(p[k] for p in products.values()) - target[k] for k in FIELDS}
+    disclosure = _disclosure(card, products, target, product_gap)
+    if disclosure and disclosure["kind"] == "unpaired" and any(statement_gap.values()):
+        raise ValueError("independent totals require a reconciled main/other split")
+    if disclosure and disclosure["kind"] == "inventory_write_down":
+        product_gap["cost"] += disclosure["amount"]
+        product_gap["gross_profit"] -= disclosure["amount"]
     ok = not any(product_gap.values()) and not any((statement_gap or {}).values())
     return dict(
         period_end=card["period_end"],
@@ -161,6 +231,7 @@ def annual(card):
         product_gap=product_gap,
         statement_gap=statement_gap,
         reconciled=ok,
+        **({"disclosure": disclosure} if disclosure else {}),
     )
 
 
@@ -231,6 +302,7 @@ def performance(current, prior):
         return {"status": "unreconciled"}
     if (
         current["symbol"] != prior["symbol"]
+        or any(x.get("disclosure", {}).get("kind") == "inventory_write_down" for x in (a, b))
         or current.get("product_scope", "main") != prior.get("product_scope", "main")
         or current["basis"] != prior["basis"]
         or int(current["period_end"][:4]) - int(prior["period_end"][:4]) != 1

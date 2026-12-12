@@ -396,7 +396,8 @@ def valuation_report(conn, symbol, as_of, inputs):
         raise ValueError("interim filing requires review")
     check_interim(card)
     annual = company_report(conn, symbol, cutoff, f"{period.year - 1}-12-31")
-    if annual["status"] != "reconciled" or annual["annual"][-1]["main"] is not None:
+    if (annual["status"] != "reconciled" or annual["annual"][-1]["main"] is not None
+            or annual["annual"][-1].get("disclosure", {}).get("kind") == "inventory_write_down"):
         raise ValueError("need reconciled full consolidated product accounts for the preceding year")
     products = annual["annual"][-1]["products"]
     scenarios = {k: parameters(v, products) for k, v in inputs["scenarios"].items()}

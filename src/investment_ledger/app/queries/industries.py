@@ -13,7 +13,7 @@ from ...industry_profiles import load_industry_profiles, resolve_industry_profil
 from ...macro_data import _as_of
 from ...macro_models import canonical_observation_hash
 from ..calendar import register_utc_clock
-from .research import source_health
+from .research import indicator_progress, source_health
 
 
 def differences(health):
@@ -51,7 +51,9 @@ def industry_base(conn, industry, series, as_of):
     states = {sid: source_health(conn, sid, as_of) for sid in series}
     for health in states.values():
         health["change"] = differences(health)
-    profile = resolve_industry_profile(load_industry_profiles(), INDUSTRIES[industry]["profile"], None)
+    edition = edition_at(as_of)
+    spec = (edition or {}).get("industries", {}).get(industry, INDUSTRIES[industry])
+    profile = resolve_industry_profile(load_industry_profiles(), spec["profile"], None)
     periods = [s["latest_period"] for s in states.values() if s["latest_period"]]
     cutoff = _as_of(as_of)
     references = json.loads((CONFIG_DIR / "research-companies-v1.json").read_text(encoding="utf-8"))
@@ -395,4 +397,23 @@ def company_evidence_cards(conn, as_of, *, symbol=None, segment=None, period=Non
     return cards
 
 
-REPORTS = {"aluminum": aluminum_report, "grid": grid_report, "consumer": consumer_report}
+def electronics_report(conn, as_of, *, segment=None):
+    """Research paths without publishing a private watchlist as issuer mandates."""
+    progress = indicator_progress(conn, "electronics", as_of, segment)
+    report = industry_base(conn, "electronics", (), as_of)
+    rows = [item for sub in progress.values() for item in sub["checks"]]
+    pending = [r["indicator"] for r in rows if r["status"] not in ("supports", "challenges")]
+    report.update(
+        model_version="electronics-research-v1", reviews=progress,
+        status="incomplete" if pending else "requires_synthesis",
+        data_cutoff=max((receipt["period_end"] for row in rows for receipt in row["receipts"]
+                         if receipt["verification_status"] == "verified"), default=None),
+        company_review={}, evidence={"研究边界": "指标复核只解释所引样本。量产、毛利和现金需逐项核实。"},
+        missing=pending, evidence_card=None,
+    )
+    report["inputs_hash"] = canonical_observation_hash(report)
+    return report
+
+
+REPORTS = {"aluminum": aluminum_report, "grid": grid_report, "consumer": consumer_report,
+           "electronics": electronics_report}

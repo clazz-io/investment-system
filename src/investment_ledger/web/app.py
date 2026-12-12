@@ -25,8 +25,11 @@ from ..app.queries import health as health_queries
 from ..app.queries import portfolios as portfolio_queries
 from ..app.queries import audit as audit_queries
 from ..app.queries import macro as macro_queries
+from ..app.queries.watchlists import visible_topics
 from ..app.queries.validation import validation_result
+from ..cockpit_history import end_of_day
 from ..db import SCHEMA_VERSION
+from ..macro_data import _as_of
 from .deps import DatabasePool, WebConfig, require_session
 from .security import (
     CSRF_COOKIE,
@@ -346,6 +349,21 @@ def create_app(
 
     # ---- Server-rendered pages -------------------------------------------------
 
+    def journal_cutoff(as_of: str | None):
+        if as_of is None:
+            return clock.now()
+        if len(as_of) == 10:
+            try:
+                return end_of_day(date.fromisoformat(as_of))
+            except ValueError as exc:
+                raise AppError("invalid_date", "expected YYYY-MM-DD") from exc
+        return _as_of(as_of)
+
+    def journal_topics(cutoff):
+        if config.demo or allow_remote:
+            return {}
+        return visible_topics(db_path, min(clock.now(), cutoff))
+
     def _render(request: Request, template: str, context: dict[str, object]):
         context.setdefault("demo", config.demo)
         context.setdefault("read_only", config.read_only)
@@ -358,7 +376,13 @@ def create_app(
     @app.get("/", dependencies=[RequireSession])
     def today_page(request: Request, as_of: date | None = None):
         payload = _dashboard_json(None, as_of)
-        return _render(request, "today.html", {"dashboard": payload})
+        cutoff = end_of_day(as_of) if as_of else clock.now()
+        with closing(pool.connect()) as conn:
+            board = review_summary(conn, cutoff)
+        return _render(request, "today.html", {
+            "dashboard": payload, "topics": journal_topics(cutoff), "board": board,
+            "day": now_shanghai(cutoff).date(), "labels": REVIEW_LABELS,
+        })
 
     @app.get("/data", dependencies=[RequireSession])
     def data_page(request: Request):
@@ -409,9 +433,11 @@ def create_app(
     @app.get("/api/v1/research/companies/{symbol}", dependencies=[RequireSession])
     def company_research(symbol: str, as_of: str | None = None, period: str | None = None):
         from ..company_products import company_report
+        from ..issuer_review import baseline
         with closing(pool.connect()) as conn:
             try:
-                return company_report(conn, symbol, as_of or clock.now().isoformat(), period)
+                stamp = as_of or clock.now().isoformat()
+                return dict(company_report(conn, symbol, stamp, period), baseline=baseline(conn, symbol, stamp, period))
             except ValueError as exc:
                 raise AppError("invalid_report_period", str(exc)) from exc
 
@@ -436,34 +462,91 @@ def create_app(
             return [source_health(conn, sid, cutoff) for sid in SOURCES]
 
     from ..app.queries.industries import REPORTS
-    from ..research_strategy import INDUSTRIES
+    from ..app.queries.research_board import attach_local_topics, research_board, review_summary
+    from ..research_reports import REVIEW_LABELS, disclosure_summary
+    from ..research_strategy import EDITIONS, edition_at
+
+    @app.get("/api/v1/research/overview", dependencies=[RequireSession])
+    def overview_api(as_of: str | None = None):
+        with closing(pool.connect()) as conn:
+            return research_board(conn, journal_cutoff(as_of))
+
+    def research_context(cutoff, industry=None, report=None):
+        from ..macro_models import load_research_registry
+
+        topics = journal_topics(cutoff)
+        with closing(pool.connect()) as conn:
+            board = research_board(conn, cutoff, industry=industry, industry_report=report)
+            attach_local_topics(conn, board, topics)
+        return {
+            "board": board, "topics": topics, "labels": REVIEW_LABELS, "disclosure_summary": disclosure_summary,
+            "day": now_shanghai(cutoff).date(),
+            "cutoff": now_shanghai(cutoff).isoformat(timespec="seconds"),
+            "definitions": load_research_registry().definitions,
+        }
+
+    @app.get("/research", dependencies=[RequireSession])
+    def research_overview(request: Request, as_of: str | None = None):
+        from ..industry_profiles import load_industry_profiles
+
+        context = research_context(journal_cutoff(as_of))
+        context["profiles"] = load_industry_profiles().profiles.values()
+        groups = {}
+        for task in context["board"]["tasks"]:
+            groups.setdefault(task["status"], []).append(task)
+        context["task_groups"] = groups
+        return _render(request, "research_overview.html", context)
 
     def read_industry(industry, as_of, segment, symbol, period):
-        if industry not in INDUSTRIES:
-            raise AppError("not_found", "unknown research industry", http_status=404)
+        cutoff = journal_cutoff(as_of)
+        # The original three reports predate the versioned mandate catalog.
+        visible = (edition_at(cutoff) or EDITIONS[0])["industries"]
+        if industry not in visible or industry not in REPORTS:
+            raise AppError("not_found", "unknown research industry at cutoff", http_status=404)
         with closing(pool.connect()) as conn:
             options = {}
             if any((segment, symbol, period)):
-                if industry != "consumer":
-                    raise AppError("invalid_research_scope", "company reports require a supported research industry")
-                options = {"segment": segment, "symbol": symbol, "period": period}
+                if industry == "electronics" and not (symbol or period):
+                    options = {"segment": segment}
+                elif industry == "consumer":
+                    options = {"segment": segment, "symbol": symbol, "period": period}
+                else:
+                    raise AppError("invalid_research_scope", "unsupported scoped report")
             try:
-                return REPORTS[industry](conn, as_of or clock.now().isoformat(), **options)
+                return REPORTS[industry](conn, cutoff.isoformat(), **options)
             except ValueError as exc:
                 raise AppError("invalid_research_scope", str(exc)) from exc
 
     @app.get("/api/v1/research/industries/{industry}", dependencies=[RequireSession])
     def industry_api(industry: str, as_of: str | None = None, segment: str | None = None,
                      symbol: str | None = None, period: str | None = None):
-        return read_industry(industry, as_of, segment, symbol, period)
+        # Keep the original API's UTC end-of-day convention. HTML navigation uses Shanghai days.
+        stamp = _as_of(as_of).isoformat() if as_of else None
+        return read_industry(industry, stamp, segment, symbol, period)
+
+    @app.get("/research/watchlist/{slug}", dependencies=[RequireSession])
+    def watchlist_page(request: Request, slug: str, as_of: str | None = None):
+        cutoff = journal_cutoff(as_of)
+        topic = journal_topics(cutoff).get(slug)
+        if topic is None:
+            raise AppError("not_found", "unknown research topic", http_status=404)
+        return _render(request, "watchlist.html", {
+            "topic": topic, "day": now_shanghai(cutoff).date(), "cutoff": min(clock.now(), cutoff).isoformat(),
+        })
 
     @app.get("/research/{industry}", dependencies=[RequireSession])
     def industry_page(request: Request, industry: str, as_of: str | None = None, segment: str | None = None,
                       symbol: str | None = None, period: str | None = None):
-        from ..macro_models import load_research_registry
-
-        return _render(request, "research.html", {"report": read_industry(industry, as_of, segment, symbol, period),
-                       "industry": industry, "industries": INDUSTRIES, "definitions": load_research_registry().definitions})
+        cutoff = journal_cutoff(as_of)
+        report = read_industry(industry, cutoff.isoformat(), segment, symbol, period)
+        context = research_context(cutoff, industry, report)
+        context.update(
+            report=report, industry=industry,
+            industries=(edition_at(cutoff) or EDITIONS[0])["industries"],
+            sector=context["board"]["industries"].get(industry), selected_segment=segment,
+            selected_symbol=symbol,
+        )
+        return _render(request, "research.html", context)
 
     @app.get("/api/v1/macro/series", dependencies=[RequireSession])
     def api_macro_series() -> dict[str, object]:

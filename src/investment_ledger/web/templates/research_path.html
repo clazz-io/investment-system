@@ -1,0 +1,111 @@
+{% set account_labels = {'no_verified_accounts':'缺产品年报', 'unverified':'年报待核验', 'unreconciled':'勾稽未平', 'reconciled':'勾稽通过', 'mismatch':'合并数据或期间不一致'} %}
+{% macro hundred_million(value) %}{{ '%.2f'|format((value|float) / 100000000) }}{% endmacro %}
+{% set query = '?as_of=' ~ (board.as_of|urlencode) %}
+<section class="card">
+  <h2>行业假设与约束</h2>
+  <p>{{ sector.question }} {{ sector.review_rule }}</p>
+  <p class="muted">行业 v{{ sector.version }} · {{ industries[industry].tracking|join(' → ') }}</p>
+  {% if sector.macro %}
+  <details>
+    <summary>宏观背景 · 按可见期间核对</summary>
+    {% for code, row in sector.macro.items() %}
+    <p><a href="/api/v1/macro/series/{{ code }}{{ query }}">{{ row.name }}</a> · {{ row.period_end or '缺观测' }}
+      {% if row.period_end %} · {{ row.value }} {{ row.basis }} · {{ '已核验' if row.status == 'verified' else '待核验' }}{% endif %}　{{ row.question }}</p>
+    {% endfor %}
+    <p>宏观序列只作背景，单独核实最新披露与传导条件。</p>
+  </details>
+  {% endif %}
+  {% if sector.valuation %}<p><strong>估值前提</strong>　{{ sector.valuation }}</p>{% endif %}
+  <p><strong>风险检查</strong>　{{ sector.risk_checks|join('、') }}</p>
+  <nav class="topic-summary" aria-label="细分板块">
+    {% for key, sub in sector.segments.items() if not selected_segment or selected_segment == key %}
+      <a href="#{{ key }}">{{ sub.name }}</a>
+    {% endfor %}
+  </nav>
+</section>
+{% for sid, sub in sector.segments.items() if not selected_segment or selected_segment == sid %}
+<section class="card" id="{{ sid }}">
+  <h2>{{ sub.name }} <span class="small muted">v{{ sub.version }} · {{ sub.reviewed }}/{{ sub.checks|length }} 项已复核</span></h2>
+  <p>{{ sub.scope }}</p>
+  <p><strong>假设</strong>　{{ sub.hypothesis }}</p>
+  <p><strong>反例</strong>　{{ sub.challenge }}</p>
+  {% for row in sub.checks %}
+  <div class="research-row">
+    <div>
+      <strong>{{ row.indicator }}</strong>　{{ row.basis }}<br>
+      <span class="muted">{{ row.frequency }} · {{ row.source }}</span>
+      {% if row.receipts %}
+      <details>
+        <summary>{{ row.period_end }} · {{ row.receipts|length }} 份来源 · {{ row.review_due }} 复核</summary>
+        {% for receipt in row.receipts %}
+        <p><strong>{{ receipt.scope }}</strong>　{{ receipt.period_end }} · {{ receipt.finding }} · {{ labels[receipt.stance] }} · {{ receipt.verification_status }}</p>
+        <p class="small"><a href="{{ receipt.source_url }}">原文 · {{ receipt.locator }}</a> · 发布 {{ receipt.published_at or receipt.published_on }} · 录入 {{ receipt.recorded_at }} · 修订 {{ receipt.revision }} · 复核 {{ receipt.review_due }}<br>
+          原件 SHA-256　<code>{{ receipt.raw_sha256 }}</code></p>
+        {% endfor %}
+      </details>
+      {% endif %}
+    </div>
+    <span class="badge{% if row.status in ('conflict', 'challenges') %} badge-missing{% elif row.status in ('stale', 'changed', 'unverified') %} badge-warn{% endif %}">{{ labels[row.status] }}</span>
+  </div>
+  {% endfor %}
+  {% if sub.watch %}<h3>本机专题 · 仅观察</h3>{% elif sub.companies %}<h3>公司与产品年报</h3>{% endif %}
+  {% for company in sub.companies + sub.get('watch', []) if not selected_symbol or selected_symbol == company.symbol %}
+  <div class="research-row">
+    <div>
+      {% if company.priority %}{{ company.priority }} · {% endif %}
+      <a href="/api/v1/research/companies/{{ company.symbol }}{{ query }}{% if request.query_params.get('period') %}&amp;period={{ request.query_params.get('period')|urlencode }}{% endif %}">{{ company.name }} {{ company.symbol }}</a>
+      {% if company.due %} · {{ company.due }} 复核{% if day >= company.due %}（已到期）{% endif %}{% endif %}
+      {% if industry == 'consumer' %} · <a href="/api/v1/research/evidence{{ query }}&amp;symbol={{ company.symbol }}&amp;segment={{ sid }}{% if request.query_params.get('period') %}&amp;period={{ request.query_params.get('period')|urlencode }}{% endif %}">已登记公司证据（JSON）</a>{% endif %}
+      <br>{% if company.version %}v{{ company.version }} · {% endif %}{{ company.scope }}
+      {% set f = company.baseline %}
+      {% if f.status == 'verified' and (not request.query_params.get('period') or request.query_params.get('period') == f.period_end) %}
+      <details>
+        <summary>{{ f.period_end[:4] }} 年合并报表 · 营收 {{ hundred_million(f.current.revenue) }} 亿 · 经营净现金 {{ hundred_million(f.current.operating_cash) }} 亿</summary>
+        <table class="table">
+          <thead><tr><th>人民币亿元</th><th>{{ f.period_end[:4] }} 年</th><th>上年比较数</th></tr></thead>
+          <tbody>
+          {% for key, title in [('revenue','营业收入'),('cost','营业成本'),('gross_margin_pct','毛利率'),('operating_cash','经营净现金'),('capex','购建支出'),('cash_after_capex','扣除购建支出后')] %}
+          <tr><td>{{ title }}</td>{% for year in [f.current, f.prior] %}
+            <td>{% if year[key] is none %}缺失{% elif key == 'gross_margin_pct' %}{{ year[key] }}%{% else %}{{ hundred_million(year[key]) }}{% endif %}</td>
+          {% endfor %}</tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        <p>购建支出口径为{{ f.basis }}。差额仅供核对现金支出，不能直接用作估值现金流。{{ f.limits }}</p>
+        {% if company.disclosure %}
+        <p><strong>{{ disclosure_summary(company.disclosure)[0] }}</strong> · {{ company.disclosure.locator }}<br>{{ disclosure_summary(company.disclosure)[1] }}</p>
+        {% endif %}
+        {% if company.status == 'unreconciled' and company.product_gap and (not company.disclosure or company.disclosure.kind == 'rounded_wan') %}
+        <p>本期分项合计减报表对应项，收入差 {{ company.product_gap.revenue }} 元，成本差 {{ company.product_gap.cost }} 元。</p>
+        {% endif %}
+        {% for note in company.notes %}<p>{{ note }}</p>{% endfor %}
+        <p class="small"><a href="{{ f.source_url }}">{{ f.locator }}</a> · 录入 {{ f.recorded_at }} · 修订 {{ f.revision }}<br>合并报表回执 <code>{{ f.receipt }}</code></p>
+        {% if company.scenario_template %}
+        <details>
+          <summary>三情景估值模板 · 待填假设</summary>
+          <p>已绑定本期两份报表。每种情景填写依据、失效条件和参数，金额用人民币元，比率用小数，数字用字符串。测算经营企业价值，不输出每股价格。</p>
+          <pre>{{ company.scenario_template|tojson(indent=2) }}</pre>
+          <code>ledger research sector-valuation {{ industry }} --symbol {{ company.symbol }} --db DB --as-of YYYY-MM-DD --assumptions INPUT.json</code>
+        </details>
+        {% else %}
+        <p>暂不测算企业价值。需先补齐并核对同一报告期的分项与合并数据。</p>
+        {% endif %}
+      </details>
+      {% elif not request.query_params.get('period') %}<span class="muted">合并报表待核对</span>{% endif %}
+    </div>
+    {% if not request.query_params.get('period') %}
+    <span class="muted">{{ company.period_end or '' }}
+      {% if company.status == 'unreconciled' and company.disclosure and company.disclosure.kind != 'inventory_write_down' %}
+        {{ disclosure_summary(company.disclosure)[0] }} · 未通过精确勾稽
+      {% elif f.status == 'verified' and company.status == 'no_verified_accounts' %}产品分项缺失
+      {% else %}{{ account_labels[company.status] }}{% endif %}
+      {% if company.comparable %} · 两期可比{% elif company.statements == 2 %} · 暂不可比{% endif %}</span>
+    {% endif %}
+  </div>
+  {% endfor %}
+  <details><summary>复核登记信息</summary>
+    <p>行业 <code>{{ industry }}</code> · 板块 <code>{{ sid }}</code> · 指标名称按上表原样填写。登记后以核验、修订与到期状态为准。</p>
+    <p class="small">规则指纹　<code>{{ sub.rules_hash }}</code></p>
+  </details>
+</section>
+{% endfor %}

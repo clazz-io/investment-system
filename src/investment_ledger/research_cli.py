@@ -36,6 +36,15 @@ def register(sub):
     valuation.add_argument("--db", required=True)
     valuation.add_argument("--as-of", required=True)
     valuation.add_argument("--assumptions", type=Path, required=True)
+    sector = commands.add_parser("sector-valuation", help="conditional enterprise value with explicit sector drivers")
+    sector.add_argument("industry", choices=INDUSTRIES)
+    sector.add_argument("--symbol", required=True)
+    sector.add_argument("--db", required=True)
+    sector.add_argument("--as-of", required=True)
+    inputs = sector.add_mutually_exclusive_group(required=True)
+    inputs.add_argument("--assumptions", type=Path)
+    inputs.add_argument("--template", action="store_true", help="show empty assumptions bound to both receipts")
+    sector.add_argument("--json", action="store_true", help="JSON output (default)")
     freeze = commands.add_parser(
         "policy-freeze", help="freeze a reviewed issuer judgment at a trade announcement"
     )
@@ -50,6 +59,13 @@ def register(sub):
         parser.add_argument("--freeze-id", required=True)
     review.add_argument("--as-of", required=True)
     sources = commands.add_parser("sources")
+    from .research_refresh import SERIES
+    refresh = commands.add_parser("refresh", help="check official series and retain the original releases")
+    refresh.add_argument("--db", required=True)
+    refresh.add_argument("--archive", type=Path)
+    refresh.add_argument("--dry-run", action="store_true")
+    refresh.add_argument("--series", action="append", choices=SERIES)
+    refresh.add_argument("--bulletin", help="official JYG price bulletin URL")
     imp = commands.add_parser("ingest")
     imp.add_argument("--db", required=True)
     imp.add_argument("--series", choices=SOURCES, required=True)
@@ -77,9 +93,14 @@ def register(sub):
     health = commands.add_parser("health")
     health.add_argument("--db", required=True)
     health.add_argument("--as-of", required=True)
+    overview = commands.add_parser("overview", help="compare industry evidence and pending reviews")
+    overview.add_argument("--db", required=True)
+    overview.add_argument("--as-of", required=True)
+    overview.add_argument("--format", choices=("json", "markdown"), default="json")
+    overview.add_argument("--json", action="store_true", help="JSON output (default)")
     report = commands.add_parser("report")
     report.add_argument("industry", choices=INDUSTRIES)
-    report.add_argument("--segment", help="consumer segment for a scoped case report")
+    report.add_argument("--segment", help="consumer or electronics segment for a scoped report")
     report.add_argument("--symbol", help="covered company within the selected segment")
     report.add_argument("--period", help="December year-end of the selected company report")
     report.add_argument("--db", required=True)
@@ -158,9 +179,22 @@ def execute(args):
     if not Path(args.db).is_file():
         raise ValueError("initialize an explicit research database with ledger init --db first")
     writable = args.research_command in ("filing", "policy-freeze", "evidence-freeze") or (
-        args.research_command == "ingest" and not args.dry_run
+        args.research_command in ("ingest", "refresh") and not args.dry_run
     )
     with closing((connect if writable else connect_readonly)(args.db)) as conn:
+        if args.research_command == "refresh":
+            from .research_refresh import SERIES, refresh
+
+            if not args.dry_run and args.archive is None:
+                raise ValueError("supply --archive to retain originals")
+            return refresh(conn, SystemClock(), args.archive, series=args.series or SERIES,
+                           bulletin=args.bulletin, dry_run=args.dry_run)
+        if args.research_command == "overview":
+            from .app.queries.research_board import research_board
+            from .research_reports import overview_markdown
+
+            board = research_board(conn, args.as_of)
+            return overview_markdown(board) if args.format == "markdown" else board
         if args.research_command == "evidence":
             from .app.queries.industries import company_evidence_cards
 
@@ -184,15 +218,26 @@ def execute(args):
             else:
                 report = conditional_value(frozen, payload)
             return json.loads(json.dumps(dict(freeze_receipt=receipt, **report), default=str))
+        if args.research_command == "sector-valuation":
+            from .app.queries.watchlists import visible_topics
+            from .issuer_review import scenario_value
+            from .macro_data import _as_of
+
+            topics = visible_topics(Path(args.db), _as_of(args.as_of)) if args.industry == "electronics" else {}
+            payload = None if args.template else json.loads(args.assumptions.read_text(encoding="utf-8"))
+            return scenario_value(conn, args.symbol, args.industry, args.as_of, payload,
+                                  topics=topics, template=args.template)
         if args.research_command == "valuation":
             from .valuation import valuation_report
 
             return valuation_report(conn, args.symbol, args.as_of, json.loads(args.assumptions.read_text()))
         if args.research_command == "company":
             from .company_products import company_report
+            from .issuer_review import baseline
             from .research_reports import company_markdown
 
             result = company_report(conn, args.symbol, args.as_of, args.period)
+            result["baseline"] = baseline(conn, args.symbol, args.as_of, args.period)
             return company_markdown(result) if args.format == "markdown" else result
         if args.research_command == "ingest":
             return ingest(conn, args, SystemClock())
@@ -209,9 +254,12 @@ def execute(args):
                 raise ValueError("margin scenarios apply to aluminum only")
             options = {"scenario": json.loads(args.scenario.read_text())} if args.scenario else {}
             if args.segment or args.symbol or args.period:
-                if args.industry != "consumer":
+                if args.industry == "electronics" and not (args.symbol or args.period):
+                    options["segment"] = args.segment
+                elif args.industry == "consumer":
+                    options.update(segment=args.segment, symbol=args.symbol, period=args.period)
+                else:
                     raise ValueError("company-scoped reports currently support the consumer case")
-                options.update(segment=args.segment, symbol=args.symbol, period=args.period)
             result = REPORTS[args.industry](conn, args.as_of, **options)
             if args.format == "markdown":
                 from .research_reports import markdown
