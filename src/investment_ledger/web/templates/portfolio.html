@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}组合 · 投资账本{% endblock %}
 {% block content %}
+{% if local_research %}{% include "research_focus.html" %}{% endif %}
 <h1>组合 <code>{{ account_ref }}</code></h1>
 {% if risk %}
 <section class="card">
@@ -23,7 +24,7 @@
   <p>查询日 {{ as_of }} · 起始快照 {{ snapshot_date or '—' }}</p>
   {% if holdings_status == 'retrospective' %}<p>快照在查询截止后登记，仅供事后核对。</p>{% endif %}
   {% if holdings_status == 'rebuilt' %}<p>已按账本重建，本期交易覆盖待快照核对。</p>{% endif %}
-  {% if positions %}
+  {% if focus.portfolio.limitations %}<p>可见数量与缺口见持仓研究复核，无法可靠汇总。</p>{% endif %}{% if positions %}
   {% if positions[0].weight_status != 'ok' %}<p>权重不可计算：{{ {'incomplete_prices': '部分持仓缺少有效行情', 'unknown_balance': '账户余额未核实', 'nonpositive_nav': '净资产小于或等于零'}[positions[0].weight_status] }}。</p>{% endif %}
   <table class="table">
     <thead><tr>
@@ -36,9 +37,9 @@
       <tr>
         <td>{{ row.symbol }}</td><td>{{ row.name }}</td>
         <td class="num">{{ row.quantity }}</td>
-        <td class="num">{{ row.average_cost or '—' }}</td>
-        <td class="num">{{ row.market_price or '—' }}</td>
-        <td class="num">{{ row.market_value or '—' }}</td>
+        <td class="num">{{ row.average_cost if row.average_cost is not none else '—' }}</td>
+        <td class="num">{{ row.market_price if row.market_price is not none else '—' }}</td>
+        <td class="num">{{ row.market_value if row.market_value is not none else '—' }}</td>
         <td class="num">{{ row.weight if row.weight is not none else '—' }}</td>
         <td>行情日 {{ row.price_date or '—' }} · {{ {'ok': '正常', 'stale': '行情滞后', 'missing': '缺行情'}[row.price_status] }}</td>
         <td>{{ row.classification_status }}</td>
@@ -46,6 +47,6 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted">{{ '按已导入记录无持仓。' if holdings_status in ('verified','rebuilt','retrospective') else '持仓资料不足，当前数量未知。' }}</p>{% endif %}
+  {% elif focus.portfolio and not focus.portfolio.limitations %}<p class="muted">{{ '按已导入记录无持仓。' if holdings_status in ('verified','rebuilt','retrospective') else '持仓资料不足，当前数量未知。' }}</p>{% endif %}
 </section>
 {% endblock %}

@@ -4,19 +4,22 @@
 {% set query = '?as_of=' ~ (cutoff.isoformat()|urlencode) if request.query_params.get('as_of') else '' %}
 <div class="research-header">
   <h1>公司研究队列</h1>
-  <nav class="topic-summary"><a href="/research/opportunities">比较估值情景</a><a href="/research/reviews{{ query }}">公告与指标复核</a></nav>
+  <nav class="topic-summary"><a href="/research/filings{{ query }}">已归档财报</a><a href="/research/opportunities{{ query }}">比较估值情景</a><a href="/research/reviews{{ query }}">公告与指标复核</a></nav>
 </div>
 <p class="muted">截至 {{ cutoff }} · {{ cards|length }} 张公司卡 · 仅用于研究，交易资格需独立核验。</p>
+{% include "research_filter.html" %}
 {% for c in cards %}
   {% if loop.changed(c.pool) %}<h2>{{ c.pool }} <span class="muted small">v{{ c.version }}</span></h2>{% endif %}
   <article class="card research-detail">
     <div class="research-header">
-      <h3>{{ c.name }} · {{ c.exchange }} {{ c.code }}</h3>
+      <h3>{% if c.security_id %}<a href="/research/companies/{{ c.security_id }}?as_of={{ saved.as_of|urlencode }}">{{ c.name }} · {{ c.exchange }} {{ c.code }}</a>{% else %}{{ c.name }} · {{ c.exchange }} {{ c.code }}{% endif %}</h3>
       <span class="badge">{{ {'core':'核心','watch':'重点观察','reserve':'储备'}[c.group] }}
-        · {{ {'draft':'草稿','discovery':'发现','research':'研究','review':'复核'}[c.stage] }}
+        · {{ {'draft':'草稿','discovery':'发现','research':'研究','review':'复核','screening':'初筛','candidate_review':'候选复核','archived':'归档'}[c.stage] }}
         {% if c.rank %} · {{ c.priority_tier or '' }} #{{ c.rank }}{% endif %}</span>
     </div>
-    <p><strong>投资逻辑</strong>　{{ c.thesis or '待填写' }}</p>
+    <p>{% if c.source.startswith('markdown:') %}Markdown 已转入 · {% endif %}{{ c.research_stage|cockpit_label or '历史卡' }} · 已保存估值 {{ c.runs|length }} · {{ c.limitations|map('cockpit_label')|join(' · ') }}</p>
+    {% for r in c.theses %}<p>{{ r.data.status|cockpit_label }} · {{ r.data.headline }} · v{{ r.ref.version }}</p>{% endfor %}
+    <p><strong>原池投资逻辑</strong>　{{ c.thesis or '待填写' }}</p>
     <p><strong>证伪条件</strong>　{{ c.falsifier or '待填写' }}</p>
     {% if c.watch_metric %}<p>复核指标　{{ c.watch_metric }} · {{ '上升' if c.watch_direction == 'up' else '下降' }}</p>{% endif %}
     <details><summary>来源与版本</summary><p>{{ c.source }} · {{ c.recorded_at }}</p><code>{{ c.receipt }}</code></details>

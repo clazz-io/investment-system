@@ -1,0 +1,10 @@
+<form class="card cockpit-tools">
+  <label>筛选 <input type="search" name="q" value="{{ request.query_params.get('q','') }}" placeholder="公司、代码、池名"></label>
+  <label>截止 <input name="as_of" value="{{ saved.as_of }}"></label>
+  <label>排序 <select name="order">{% for key,label in [('pool','研究顺序'),('industry','行业'),('pe','证券 PE'),('date','估值日期')] %}<option value="{{ key }}" {% if request.query_params.get('order')==key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+  {% if cards is defined %}<label><input type="checkbox" name="unique" value="true" {% if request.query_params.get('unique') %}checked{% endif %}>证券去重</label>{% endif %}
+  <button>查看</button> <a href="?">最新</a>
+  <span>共 {{ saved.total }} 条 · 第 {{ saved.page }} 页</span>
+  {% if saved.page>1 %}<a href="{{ request.url.include_query_params(page=saved.page-1) }}">上一页</a>{% endif %}
+  {% if saved.total>saved.page*50 %}<a href="{{ request.url.include_query_params(page=saved.page+1) }}">下一页</a>{% endif %}
+</form>

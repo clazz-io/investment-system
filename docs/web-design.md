@@ -1,5 +1,7 @@
 # Web 端设计
 
+> R0 / R1 运行以 [当前 CLI 与授权说明](cli.md#r0-运行边界) 和 [架构决策](architecture.md#r0--r1-实施决策) 为准。下文为早期设计。新实例只绑定回环，远程无私人研究、明细或审计权限，Web 不升级已有数据库。
+
 > 配套文档：[设计审查与缺口登记](design-review.md)。本文假设读者已了解账本、回放、
 > 四轨对照与冻结决策的基本流程。所有设计都受一条硬约束：**Web 不得重算收益、风控或评分**，
 > 只能调用 `src/investment_ledger/` 里的同一套领域逻辑（[architecture.md:31](architecture.md#L31)）。

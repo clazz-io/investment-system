@@ -11,9 +11,9 @@ from .ids import sha256_bytes
 from .locks import exclusive_lock
 
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
 
-LEGACY_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4", "5"})
+LEGACY_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4", "5", "6"})
 _LOCK_TIMEOUT_SECONDS = 30.0
 
 REQUIRED_TABLES = {
@@ -1120,6 +1120,9 @@ def account_reference(account_id: str) -> str:
 def backup_database_file(database_path: Path, backup_path: Path) -> None:
     """Snapshot via the SQLite backup API; never copy a live WAL main file."""
     backup_path.parent.mkdir(parents=True, exist_ok=True)
+    import os
+
+    os.close(os.open(backup_path, os.O_EXCL | os.O_CREAT | os.O_WRONLY, 0o600))
     source = sqlite3.connect(database_path)
     try:
         destination = sqlite3.connect(backup_path)
@@ -1143,6 +1146,8 @@ def _migration_steps() -> tuple[dict[str, object], ...]:
     """Ordered, idempotent schema steps; each commits (DDL + data + version
     stamp) atomically so an interrupted migration retries safely."""
 
+    from . import research_schema as v7
+
     def backfill_account_refs(conn: sqlite3.Connection) -> None:
         for row in conn.execute(
             "SELECT account_id FROM accounts WHERE account_ref IS NULL"
@@ -1159,9 +1164,7 @@ def _migration_steps() -> tuple[dict[str, object], ...]:
             "description": "web application layer",
             "statements": V3_STATEMENTS,
             "columns": V3_COLUMN_INCREMENTS,
-            "extra_ddl": (
-                "CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_ref ON accounts(account_ref)",
-            ),
+            "extra_ddl": ("CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_ref ON accounts(account_ref)",),
             "post": backfill_account_refs,
             "checksum": v3_checksum,
         },
@@ -1192,6 +1195,15 @@ def _migration_steps() -> tuple[dict[str, object], ...]:
             "post": _backfill_cockpit_history,
             "checksum": v6_checksum,
         },
+        dict(
+            version=7,
+            description="company research, evidence and immutable reviews",
+            statements=v7.DDL,
+            columns=v7.COLUMNS,
+            extra_ddl=v7.TRIGGERS,
+            post=v7.migrate,
+            checksum=v7.checksum,
+        ),
     )
 
 
@@ -1307,7 +1319,7 @@ def _column_info(conn: sqlite3.Connection, table_name: str) -> dict[str, sqlite3
     return {row["name"]: row for row in conn.execute(f"PRAGMA table_info({table_name})")}
 
 
-def initialize(conn: sqlite3.Connection) -> None:
+def initialize(conn: sqlite3.Connection, *, originals: Path | None = None) -> None:
     current = _schema_version(conn)
     if current is not None and current not in LEGACY_SCHEMA_VERSIONS | {SCHEMA_VERSION}:
         raise ValueError(f"unsupported schema_version: {current}")
@@ -1448,7 +1460,7 @@ def initialize(conn: sqlite3.Connection) -> None:
     ))
     try:
         if current in LEGACY_SCHEMA_VERSIONS:
-            with _legacy_migration_guard(conn):
+            with _legacy_migration_guard(conn, originals):
                 conn.executescript(script)
                 _migrate_to_latest(conn)
         else:
@@ -1460,7 +1472,7 @@ def initialize(conn: sqlite3.Connection) -> None:
 
 
 @contextmanager
-def _legacy_migration_guard(conn: sqlite3.Connection) -> Iterator[None]:
+def _legacy_migration_guard(conn: sqlite3.Connection, originals: Path | None = None) -> Iterator[None]:
     """Upgrade guard for file-backed databases below the current schema:
     verify integrity, snapshot with the SQLite backup API (named after the
     first pending step), and migrate under the write lock. The backup happens
@@ -1471,11 +1483,11 @@ def _legacy_migration_guard(conn: sqlite3.Connection) -> Iterator[None]:
         return
     if not _integrity_ok(conn):
         raise ValueError("database integrity_check failed; refusing to migrate")
-    pending = first_pending_version(conn)
     with exclusive_lock(
         database_path.with_name(f"{database_path.name}.lock"),
         _LOCK_TIMEOUT_SECONDS,
     ):
+        pending = first_pending_version(conn)
         if pending is not None:
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             backup_path = (
@@ -1483,7 +1495,25 @@ def _legacy_migration_guard(conn: sqlite3.Connection) -> Iterator[None]:
                 / "backups"
                 / f"pre-v{pending}-{database_path.stem}-{stamp}.sqlite3"
             )
-            backup_database_file(database_path, backup_path)
+            if pending == 7 and _schema_version(conn) == "6":
+                from .research_recovery import bundle, inspect_store
+
+                before = inspect_store(conn)
+                if any(x["unknown"] for x in before["tables"].values()):
+                    raise ValueError("unknown legacy research schema")
+                root = backup_path.with_suffix(".bundle")
+                bundle(database_path, root, backup_database_file, originals)
+                # Adopt originals resolved from an external legacy archive.
+                from .research_store import archive, archive_original
+
+                for source in (root / "snapshot.sqlite3.originals").iterdir():
+                    archive_original(archive(conn), source.read_bytes(), "")
+                # Keep the older pre-vN filename without copying a live database.
+                backup_database_file(root / "snapshot.sqlite3", backup_path)
+                if before != inspect_store(conn):
+                    raise ValueError("database changed during preflight")
+            else:
+                backup_database_file(database_path, backup_path)
         yield
 
 
@@ -1508,4 +1538,8 @@ def validate_schema(conn: sqlite3.Connection) -> list[str]:
             problems.append(
                 f"unsupported schema_version: {row['value']} (expected {SCHEMA_VERSION})"
             )
+    if not problems:
+        from .research_schema import structural
+
+        problems.extend(structural(conn))
     return problems

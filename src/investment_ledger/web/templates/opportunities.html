@@ -1,12 +1,26 @@
 {% extends "base.html" %}
 {% block title %}估值情景比较 · 投资账本{% endblock %}
 {% block content %}
+{% if saved %}
+{% from "cockpit_macros.html" import valuation %}
+<h1>研究机会</h1>
+<p>按证券展示已保存结果。经营质量、增长依据与证据状态分别列示，组合适配需另行复核。</p>
+{% include "research_filter.html" %}
+{% for c in saved.cards %}
+<article class="card research-detail"><h2>{% if c.security_id %}<a href="/research/companies/{{ c.security_id }}?as_of={{ saved.as_of|urlencode }}">{{ c.name }} · {{ c.exchange }} {{ c.code }}</a>{% else %}{{ c.name }}{% endif %}</h2>
+<p>{{ c.industry|cockpit_label or '行业未知' }} · {{ c.priority_tier or '未分级' }} · {{ c.research_stage|cockpit_label or '未映射' }} · {{ c.limitations|map('cockpit_label')|join(' · ') }}</p>
+{% for t in c.theses %}<p>{{ t.data.headline }} · {{ t.data.status|cockpit_label }} · {{ t.data.drivers }}</p>{% endfor %}
+{% for r in c.runs %}{{ valuation(r) }}{% else %}尚无已保存估值{% endfor %}</article>
+{% else %}<p>当前没有可见的研究卡。</p>{% endfor %}
+<details class="card"><summary>高级 · 未绑定的独立估值试算</summary>
+{% endif %}
 <div class="research-header">
   <h1>三年估值情景比较</h1>
   {% if local_research %}<a href="/research/pools">公司研究队列</a>{% endif %}
 </div>
 <p>使用同一财年末与报价时点，比较未来三年的企业自由现金流。安全边际按 1 − 市价 / 每股价值计算。输入仅用于本次测算，不写入账本。</p>
 <form class="card research-input" method="post">
+  <input type="hidden" name="csrf" value="{{ request.cookies.get('ledger_csrf', '') }}">
   <label for="comparison">比较输入（JSON）</label>
   <textarea id="comparison" name="comparison" required spellcheck="false" rows="8">{{ comparison }}</textarea>
   {% if error %}<p class="error" role="alert">请检查输入　{{ error }}</p>{% endif %}
@@ -37,4 +51,5 @@
 </article>
 {% endfor %}
 {% endif %}
+{% if saved %}</details>{% endif %}
 {% endblock %}

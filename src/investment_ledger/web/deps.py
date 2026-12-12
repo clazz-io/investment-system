@@ -18,6 +18,7 @@ class WebConfig:
     read_only: bool
     report_root: Path | None = None
     demo: bool = False
+    profile: str = "local_private"
 
 
 class DatabasePool:
@@ -33,11 +34,19 @@ class DatabasePool:
         return conn
 
 
-def require_session(request: Request, sessions: SessionManager) -> str:
+async def require_session(request: Request, sessions: SessionManager) -> str:
     cookie = request.cookies.get(SESSION_COOKIE)
     csrf = request.cookies.get(CSRF_COOKIE, "")
     if request.method != "GET":
-        csrf = request.headers.get("X-CSRF-Token", csrf)
+        csrf = request.headers.get("X-CSRF-Token")
+        if (
+            not csrf
+            and request.headers.get("content-type", "").split(";")[0] == "application/x-www-form-urlencoded"
+        ):
+            tokens = (await request.form()).getlist("csrf")
+            csrf = tokens[0] if len(tokens) == 1 else None
+        if cookie and (not csrf or not isinstance(csrf, str)):
+            raise HTTPException(status_code=403, detail="csrf_required")
     if not cookie:
         raise HTTPException(status_code=401, detail="unauthenticated")
     actor = sessions.verify(cookie, csrf)

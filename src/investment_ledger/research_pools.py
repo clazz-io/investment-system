@@ -27,7 +27,17 @@ def unique_keys(pairs):
     return obj
 
 
-def read_json(raw):
+def read_json(raw, limit=2 << 20):
+    if len(raw if isinstance(raw, bytes) else raw.encode()) > limit:
+        raise ValueError("input too large")
+
+    def check(value, depth=0):
+        if depth > 24:
+            raise ValueError("JSON nesting too deep")
+        if isinstance(value, (dict, list)):
+            for child in value.values() if isinstance(value, dict) else value:
+                check(child, depth + 1)
+
     def invalid(token):
         raise ValueError(f"invalid JSON number: {token}")
 
@@ -38,18 +48,22 @@ def read_json(raw):
         return value if math.isfinite(value) else invalid(token)
 
     try:
-        return json.loads(raw, object_pairs_hook=unique_keys, parse_constant=invalid, parse_float=finite)
+        data = json.loads(raw, object_pairs_hook=unique_keys, parse_constant=invalid, parse_float=finite)
+        check(data)
+        return data
     except RecursionError as exc:
         raise ValueError("JSON nesting too deep") from exc
 
 
 def preview(raw):
-    doc = read_json(raw)
+    doc = read_json(raw, 5 << 20)
     fields(doc, ("pool", "version", "source", "members"))
     if type(doc["version"]) is not int or not 1 <= doc["version"] < 2**63:
         raise ValueError("version requires a positive SQLite integer")
     if not isinstance(doc["members"], list) or not doc["members"]:
         raise ValueError("members requires a nonempty list")
+    if len(doc["members"]) > 1000:
+        raise ValueError("maximum 1000 members")
     members = {}
     for card in doc["members"]:
         fields(
@@ -74,6 +88,9 @@ def preview(raw):
             "discovery",
             "research",
             "review",
+            "screening",
+            "candidate_review",
+            "archived",
         ):
             raise ValueError("invalid group or stage")
         if card["stage"] == "review" and not {"thesis", "falsifier"} <= card.keys():
@@ -106,24 +123,7 @@ def import_status(conn, doc, receipt):
     return "new"
 
 
-def protect_history(conn, *tables):
-    """Optional local research tables are created only by explicit writes."""
-    for table in tables:
-        if table not in {
-            "research_pool_versions",
-            "research_pool_cards",
-            "research_inbox",
-            "research_review_items",
-            "research_review_decisions",
-        }:
-            raise ValueError("unknown research table")
-        for op in ("UPDATE", "DELETE"):
-            conn.execute(f"""CREATE TRIGGER IF NOT EXISTS protect_{table}_{op}
-                BEFORE {op} ON {table}
-                BEGIN SELECT RAISE(ABORT, 'research history is append-only'); END""")
-
-
-def save(conn, doc, receipt, now):
+def save(conn, doc, receipt, now, *, confirmation=None):
     doc, actual = preview(json.dumps(doc, ensure_ascii=False))
     if actual != receipt:
         raise ValueError("confirmation does not match preview")
@@ -132,23 +132,18 @@ def save(conn, doc, receipt, now):
         raise ValueError("import time requires timezone")
     with write_unit(conn):
         status = import_status(conn, doc, receipt)
+        if confirmation is not None:
+            previous = conn.execute(
+                "SELECT confirmation FROM research_pool_seals WHERE pool=? AND version=?",
+                (doc["pool"], doc["version"]),
+            ).fetchone()
+            expected = (
+                previous[0] if previous and previous[0] else review_mapping(conn, doc, receipt, now)[0]
+            )
+            if confirmation != expected and not (status == "already_imported" and confirmation == receipt):
+                raise ValueError("version_conflict: preview mapping again")
         if status == "already_imported":
             return status
-        conn.execute("""CREATE TABLE IF NOT EXISTS research_pool_versions (
-            pool TEXT NOT NULL, version INTEGER NOT NULL, source TEXT NOT NULL,
-            recorded_at TEXT NOT NULL, receipt TEXT NOT NULL, PRIMARY KEY(pool,version))""")
-        conn.execute("""CREATE TABLE IF NOT EXISTS research_pool_cards (
-            pool TEXT NOT NULL, version INTEGER NOT NULL, exchange TEXT NOT NULL, code TEXT NOT NULL,
-            name TEXT NOT NULL, "group" TEXT NOT NULL, stage TEXT NOT NULL, thesis TEXT, falsifier TEXT,
-            rank INTEGER, priority_tier TEXT, watch_metric TEXT, watch_direction TEXT,
-            PRIMARY KEY(pool,version,exchange,code),
-            FOREIGN KEY(pool,version) REFERENCES research_pool_versions(pool,version))""")
-        columns = {row["name"] for row in conn.execute("PRAGMA table_info(research_pool_cards)")}
-        for key in ("rank", "priority_tier", "watch_metric", "watch_direction"):
-            if key not in columns:
-                kind = "INTEGER" if key == "rank" else "TEXT"
-                conn.execute(f"ALTER TABLE research_pool_cards ADD COLUMN {key} {kind}")
-        protect_history(conn, "research_pool_versions", "research_pool_cards")
         pool, version = doc["pool"], doc["version"]
         previous = conn.execute(
             "SELECT recorded_at FROM research_pool_versions WHERE pool=? ORDER BY version DESC LIMIT 1",
@@ -181,6 +176,9 @@ def save(conn, doc, receipt, now):
                     card.get("watch_direction"),
                 ),
             )
+        from .research_schema import link_pool
+
+        link_pool(conn, pool, version, stamp, confirmation)
         audit.record(
             conn,
             actor=Actor("local"),
@@ -217,3 +215,27 @@ def queue(conn, cutoff):
             (stamp,),
         )
     ]
+
+
+def review_mapping(conn, doc, receipt, now):
+    """Use the original receipt on disk, and bind the CLI's new review to resolved heads."""
+    from .company_registry import mappings
+    from .research_store import Book, digest
+
+    b = Book(conn, now)
+    by_key = {(m["exchange"], m["code"]): m for m in mappings(b, b.at, True)}
+    proposed = []
+    for c in doc["members"]:
+        m = by_key.get((c["exchange"], c["code"]))
+        company = b.get("company", m["company_id"]) if m else None
+        proposed.append(
+            dict(
+                code=c["code"],
+                exchange=c["exchange"],
+                mapping=m and m["mapping_ref"],
+                company=company and company["ref"],
+                name_conflict=bool(company and company["data"]["name"] != c["name"]),
+                status=m["status"] if m else "new_unverified",
+            )
+        )
+    return digest([1, b.store, receipt, proposed]), proposed

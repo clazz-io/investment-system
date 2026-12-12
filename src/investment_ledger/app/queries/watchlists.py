@@ -75,7 +75,11 @@ def visible_topics(db_path: Path, cutoff: datetime) -> dict:
             continue
         slug, edition = match.groups()
         try:
-            text = path.read_text(encoding="utf-8-sig")
+            from ...boundaries import bounded
+            from ...research_store import digest
+
+            raw = bounded(path, 5 << 20)
+            text = raw.decode("utf-8-sig")
             header = text.split("\n---", 1)[0]
             fields = dict(line.split(": ", 1) for line in header.splitlines() if ": " in line)
             updated = _parse_frontmatter_date(text)
@@ -84,7 +88,9 @@ def visible_topics(db_path: Path, cutoff: datetime) -> dict:
                 continue
             if updated > now_shanghai(cutoff).date():
                 continue
-            topics[slug] = _read_topic(text, updated, fields["title"])
+            topics[slug] = dict(
+                _read_topic(text, updated, fields["title"]), source="markdown:" + digest(raw)
+            )
         except (OSError, ValueError, KeyError):
             # A damaged local note must not disable the account dashboard.
             continue

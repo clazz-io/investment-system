@@ -11,7 +11,7 @@ from .app.ports import Actor
 from .app.uow import write_unit
 from .db import validate_schema
 from .opportunities import security, timestamp
-from .research_pools import protect_history, queue, read_json
+from .research_pools import queue, read_json
 
 
 def digest(text):
@@ -21,17 +21,6 @@ def digest(text):
 def schema(conn):
     if validate_schema(conn):
         raise ValueError("initialize or migrate the ledger first")
-    conn.execute("""CREATE TABLE IF NOT EXISTS research_inbox(
-        source TEXT, event_id TEXT, digest TEXT NOT NULL, original TEXT NOT NULL,
-        published_at TEXT NOT NULL, received_at TEXT NOT NULL, PRIMARY KEY(source,event_id))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS research_review_items(
-        id TEXT PRIMARY KEY, source TEXT NOT NULL, event_id TEXT NOT NULL, card_json TEXT NOT NULL,
-        evidence_json TEXT NOT NULL, created_at TEXT NOT NULL,
-        FOREIGN KEY(source,event_id) REFERENCES research_inbox(source,event_id))""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS research_review_decisions(
-        item_id TEXT PRIMARY KEY REFERENCES research_review_items(id), outcome TEXT NOT NULL,
-        note TEXT NOT NULL, reviewed_at TEXT NOT NULL, actor TEXT NOT NULL)""")
-    protect_history(conn, "research_inbox", "research_review_items", "research_review_decisions")
 
 
 def required(obj, field):

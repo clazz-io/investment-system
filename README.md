@@ -5,6 +5,8 @@
 
 ## 基本面研究
 
+**投资驾驶舱 R0 / R1** 以公司档案串联研究池、证据、逻辑、已审核估值和持仓复核。先在新目录运行 [A/H 双库合成演练](docs/cli.md#r1-本机演练)，用本机只读 Web 阅读结果。旧库启用前先看 [v7 备份与恢复](docs/local-data.md#v7-完整恢复演练)。[架构纲领](docs/architecture-charter.md) · [开发设计](docs/core-loop-development-design.md) · [实现与验收状态](docs/research-verification.md#r0r1-交付矩阵)
+
 公司研究工作流覆盖研究池版本管理、三年估值比较、持仓复核和公告复核。进入本机「产业研究」查看公司队列及复核事项，或按 [M1–M4 命令说明](docs/cli.md#公司研究工作流)操作。[合成输入](examples/synthetic/research)可用于独立测试库。
 
 打开只读 Web 的「产业研究」或运行 `ledger research overview --db DB --as-of YYYY-MM-DD --format markdown`，可对照各板块的取证进度、原文复核和公司年报勾稽。行业总览、预研方向与专题观察分开统计。[复核登记方法](docs/industry-research-workflow.md#指标复核与修订)
@@ -43,6 +45,7 @@ python scripts/demo.py
 
 ```bash
 ledger --help
+# 仅用于新库。已有库先停写并按 docs/local-data.md 在副本演练
 ledger init --db data/private/ledger.sqlite3
 ledger validate --db data/private/ledger.sqlite3 --json
 ```
@@ -111,7 +114,7 @@ ledger web --db data/private/ledger.sqlite3 --host 127.0.0.1 --port 8787
 ## GitHub 同步
 
 仓库：[clazz-io/investment-system](https://github.com/clazz-io/investment-system)，
-设为 **Private**。未选择开源许可证。另一台电脑需要先授权可访问该仓库的 GitHub 账号。
+2026-12-12 核对为 **Public**。未选择开源许可证。切勿提交私人数据。
 每次开始开发前，确认工作区干净，再运行 `git pull --ff-only`；有未提交修改时先妥善保存。
 提交本机改动时：
 

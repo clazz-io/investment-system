@@ -1,0 +1,24 @@
+{% macro num(value) -%}{{ value if value is not none else '未知' }}{%- endmacro %}
+{% macro valuation(r) %}
+{% set d=r.data %}{% set v=d.result %}
+<section class="run">
+  <strong>{{ d.analysis_level }} · {{ d.identity.exchange }} {{ d.identity.code }}</strong>
+  <span class="badge {{ 'badge-warn' if r.valuation_review_required else 'badge-ok' }}">{{ '待复核' if r.valuation_review_required else '已审核' }}</span>
+  {% if d.historical %}历史分析{% endif %} {{ r.limitations|map('cockpit_label')|join(' · ') }}
+  <p class="small muted">上海时间 · 计量 <time title="{{ d.valuation_at }}">{{ d.valuation_at|local_instant }}</time> · 截止 <time title="{{ d.as_of }}">{{ d.as_of|local_instant }}</time> · 保存 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>
+  <p>{{ '年度' if v.period_type=='annual' else 'TTM' }}基本 PE <b>{{ num(v.metrics.security_pe_basic) }}</b>　集团混合 PE {{ num(v.metrics.issuer_blended_pe) }}　毛利率 {{ num(v.metrics.gross_margin) }}　经营现金减资本开支（{{ v.financial_currency }}） {{ num(v.metrics.cash_after_capex) }}　FCFE {{ num(v.metrics.fcfe) }}</p>
+  {% if v.cases %}
+  <div class="topic-table"><table class="table"><thead><tr><th>情景</th><th>每股 {{ d.identity.quote_ccy }}</th><th>安全边际</th><th>上涨空间</th><th>终值占比</th></tr></thead><tbody>
+  {% for key,label in [('bear','悲观'),('base','基准'),('bull','乐观')] %}{% set c=v.cases[key] %}
+  <tr><td>{{ label }}</td>{% for k in ('fair_price','margin','upside','terminal_share') %}<td class="num" title="{{ c[k] }}">{{ c[k]|display_number }}</td>{% endfor %}</tr>
+  {% endfor %}</tbody></table></div>
+  <small>比率以小数显示。终值外推自第 3 年现金流，需复核可持续性。</small>
+  <details><summary>折现率与增长率敏感性</summary>
+  {% for k,c in v.cases.items() %}<p>{{ k|cockpit_label }}　{% for label,s in c.sensitivity.items() %}{{ label }} {{ s.price|display_number if s.price is not none else s.reason }}　{% endfor %}</p>{% endfor %}
+  </details>
+  {% endif %}
+  <details><summary>审核与结果摘要</summary><p>{{ r.review.data.outcome|cockpit_label }} · {{ r.review.data.note }}</p><code>{{ d.result_hash }}</code>
+  {% for k,reason in v.missing.items() %}<p>{{ k|cockpit_label }} · {{ reason|cockpit_label }}</p>{% endfor %}
+  {% for k,reason in v.market_gaps.items() %}<p>{{ reason }}</p>{% endfor %}</details>
+</section>
+{% endmacro %}

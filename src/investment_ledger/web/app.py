@@ -4,19 +4,15 @@ from __future__ import annotations
 
 from contextlib import closing
 import sqlite3
-from datetime import date
+from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from itsdangerous import TimestampSigner
 
-from ..app import audit as audit_module
-from ..app.calendar import DEFAULT_EXCHANGE, calendar_status, now_shanghai
+from ..app.calendar import now_shanghai
 from ..app.dto import to_json
 from ..app.errors import AppError
 from ..app.ports import SystemClock
@@ -45,6 +41,112 @@ from .security import (
 
 _WEB_DIR = Path(__file__).resolve().parent
 _templates = Jinja2Templates(directory=str(_WEB_DIR / "templates"))
+
+
+def display_number(value):
+    from decimal import Decimal
+
+    if value is None:
+        return "未知"
+    n = Decimal(value)
+    return value if n and abs(n) < Decimal("0.0001") else format(n, ".4f").rstrip("0").rstrip(".")
+
+
+_COCKPIT_LABELS = {
+    "unknown": "未知",
+    "draft": "草稿",
+    "supported": "有证据支持",
+    "challenged": "存在反例",
+    "falsified": "已证伪",
+    "closed": "已关闭",
+    "active_unverified": "待核验",
+    "verified": "已核验",
+    "unverified": "未核验",
+    "rejected": "已拒绝",
+    "revoked": "已撤销",
+    "conflict": "证据冲突",
+    "reviewed": "已审核",
+    "withdrawn": "已撤回",
+    "confirmed_support": "已确认支持",
+    "confirmed_challenge": "已确认反例",
+    "correction": "已更正",
+    "irrelevant": "不相关",
+    "needs_followup": "继续跟进",
+    "insufficient_evidence": "证据不足",
+    "ordinary_nonfinancial": "一般非金融企业",
+    "research": "研究中",
+    "discovery": "发现",
+    "screening": "初筛",
+    "candidate_review": "候选复核",
+    "archived": "已归档",
+    "annual": "年度",
+    "ttm": "滚动十二个月",
+    "snapshot_missing": "缺账户快照",
+    "snapshot_stale": "快照已过期",
+    "unsupported_account_coverage": "账户含未支持的市场或币种",
+    "unverified_account": "账户未核实",
+    "unreconciled_account": "账户未对平",
+    "unknown_or_retrospective": "历史覆盖不足",
+    "incomplete_marks": "行情或权重不完整",
+    "statement_mark_mismatch": "估值与账单市值有差异",
+    "reconstructed_not_reconciled": "重建数量待对账",
+    "identity_unverified": "身份未核验",
+    "identity_unavailable": "身份不可用",
+    "material_counterexample_or_review": "存在重大反例或复核项",
+    "no_L2": "无情景估值",
+    "primary_thesis_missing": "缺主逻辑",
+    "different_primary_thesis": "主逻辑与估值不一致",
+    "unresolved_review": "存在未完成复核",
+    "valuation_review_required": "估值待复核",
+    "valuation_missing": "无可用估值",
+    "no_current_valuation": "无当前可用估值",
+    "thesis_review_required": "投资逻辑待复核",
+    "market_context_stale": "市场数据过期",
+    "dependency_changed": "依赖版本已变化",
+    "historical": "历史分析",
+    "new_financial_data": "财务数据有更新",
+    "evidence_unavailable": "证据不可用",
+    "market_evidence_unavailable": "行情证据不可用",
+    "new_market_data": "行情有更新",
+    "revenue": "收入",
+    "cost": "营业成本",
+    "operating_cash": "经营现金流净额",
+    "capex": "资本开支",
+    "ordinary_profit": "普通股股东利润",
+    "weighted_basic_shares": "加权平均普通股股数",
+    "cash_interest_paid": "现金利息支出",
+    "debt_cash_proceeds": "借款现金流入",
+    "debt_principal_cash_repaid": "现金偿还本金",
+    "adjustments": "其他调整",
+    "non_operating_assets": "非经营资产",
+    "debt": "债务",
+    "minority": "少数股东权益",
+    "other_senior_claims": "其他优先权利",
+    "book_proxy": "账面代理",
+    "estimated_economic": "经济价值估计",
+    "bear": "悲观",
+    "base": "基准",
+    "bull": "乐观",
+    "security_pe_basic": "证券基本 PE",
+    "issuer_blended_pe": "集团混合 PE",
+    "gross_margin": "毛利率",
+    "cash_after_capex": "经营现金减资本开支",
+    "fcfe": "FCFE",
+    "missing or incomparable inputs": "输入缺失或不可比",
+}
+
+
+def cockpit_label(code):
+    return _COCKPIT_LABELS.get(code, code)
+
+
+def local_instant(stamp):
+    return now_shanghai(datetime.fromisoformat(stamp)).strftime("%Y-%m-%d %H:%M:%S")
+
+
+_templates.env.filters.update(
+    display_number=display_number, cockpit_label=cockpit_label, local_instant=local_instant
+)
 
 
 def _shanghai_today(clock: SystemClock) -> date:
@@ -81,6 +183,10 @@ def create_app(
     read_only: bool = False,
     allow_remote: bool = False,
     demo: bool = False,
+    disable_cockpit: bool = False,
+    research_db: Path | None = None,
+    remote_accounts: tuple = (),
+    remote_host: str | None = None,
     token_path: Path | None = None,
     secret_path: Path | None = None,
     secret_env: str | None = None,
@@ -90,20 +196,43 @@ def create_app(
     if host == "127.0.0.1":
         allowed_hosts.add("localhost")
         allowed_hosts.add(f"localhost:{port}")
+    from ..boundaries import Principal
+    from ..research_pools import read_json
+
+    if demo and allow_remote:
+        raise ValueError("choose a single profile")
+    profile = "demo" if demo else "remote_restricted" if allow_remote else "local_private"
+    principal = Principal(
+        profile, "remote" if allow_remote else "demo" if demo else "local", tuple(remote_accounts)
+    )
+    import re
+
+    if remote_host and not allow_remote:
+        raise ValueError("TLS proxy is available only on a restricted instance")
+    if allow_remote and any(not re.fullmatch("acc_[a-f0-9]{8}", x) for x in remote_accounts):
+        raise ValueError("invalid remote account reference")
+    if remote_host:
+        allowed_hosts = {remote_host}
+    public = {
+        ("GET", path)
+        for path in ("/login", "/healthz", "/static/style.css", "/static/login.js", "/static/app.js")
+    }
+    public.add(("POST", "/api/v1/session"))
+    prefix = "" if profile == "local_private" else profile + "-"
     config = WebConfig(
         db_path=db_path,
         allowed_hosts=frozenset(allowed_hosts),
-        read_only=read_only,
+        read_only=read_only or demo or allow_remote,
         demo=demo,
+        profile=profile,
     )
     pool = DatabasePool(db_path)
     sessions = SessionManager(
-        load_signing_key(secret_path or (db_path.parent / "web-secret"), env_value=secret_env)
+        load_signing_key(secret_path or (db_path.parent / (prefix + "web-secret")), env_value=secret_env)
+        + profile.encode()
     )
     if bootstrap_token is None:
-        bootstrap_token = TokenFile(
-            token_path or (db_path.parent / "web-token")
-        ).ensure()
+        bootstrap_token = TokenFile(token_path or (db_path.parent / (prefix + "web-token"))).ensure()
     token_hash = hash_token(bootstrap_token)
     clock = SystemClock()
 
@@ -115,26 +244,66 @@ def create_app(
 
     @app.middleware("http")
     async def security_baseline(request: Request, call_next):
-        host_header = request.headers.get("host", "")
-        if not host_allowed(host_header, config.allowed_hosts):
-            return JSONResponse(
-                {"code": "forbidden_origin", "detail": "host not allowed"},
-                status_code=403,
-            )
-        origin = request.headers.get("origin")
-        if origin and request.method != "GET":
-            from urllib.parse import urlsplit
+        import secrets
 
-            origin_host = urlsplit(origin).netloc
-            if origin_host and origin_host not in config.allowed_hosts:
-                return JSONResponse(
-                    {"code": "forbidden_origin", "detail": "origin not allowed"},
-                    status_code=403,
-                )
+        request.state.request_id = secrets.token_hex(12)
+
+        def refuse(status, code):
+            return JSONResponse(
+                {"code": code, "request_id": request.state.request_id},
+                status_code=status,
+                headers=SECURITY_HEADERS,
+            )
+
+        authority = request.headers.get("host", "")
+        if not host_allowed(authority, config.allowed_hosts):
+            return refuse(403, "forbidden_origin")
+        target = (request.method, request.scope["path"])
+        if disable_cockpit and (
+            target[1] == "/research" or target[1].startswith(("/research/", "/api/v1/research/"))
+        ):
+            return refuse(404, "cockpit_disabled")
+        if profile != "local_private" and target == ("GET", "/"):
+            try:
+                actor = await require_session(request, sessions)
+            except HTTPException:
+                return refuse(401, "unauthenticated")
+            if actor != principal.actor:
+                return refuse(403, "forbidden")
+            return JSONResponse(
+                {
+                    "profile": profile,
+                    "accounts": list(principal.accounts) if allow_remote else [],
+                    "summary": "/api/v1/summary" if allow_remote else None,
+                },
+                headers=SECURITY_HEADERS,
+            )
+        if profile != "local_private" and target not in public:
+            if target != ("GET", "/api/v1/summary") or demo:
+                return refuse(404, "not_available_in_remote_mode")
+        if request.method != "GET":
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                return refuse(403, "forbidden_origin")
+            origin = request.headers.get("origin")
+            if origin is not None and origin != f"{request.url.scheme}://{authority}":
+                return refuse(403, "forbidden_origin")
+            limit = 8192 if target[1] == "/api/v1/session" else 2 << 20
+            chunks = bytearray()
+            async for chunk in request.stream():
+                if len(chunks) + len(chunk) > limit:
+                    return refuse(413, "input_too_large")
+                chunks.extend(chunk)
+            request._body = bytes(chunks)  # Replay only the bounded body to the ASGI app.
+        if (
+            request.method == "POST"
+            and target[1] == "/research/opportunities"
+            and request.headers.get("content-type", "").split(";")[0] != "application/x-www-form-urlencoded"
+        ):
+            return refuse(415, "unsupported_media_type")
         response = await call_next(request)
         for key, value in SECURITY_HEADERS.items():
             response.headers.setdefault(key, value)
-        response.headers["X-Request-Id"] = request.headers.get("x-request-id") or ""
+        response.headers["X-Request-Id"] = request.state.request_id
         return response
 
     @app.exception_handler(AppError)
@@ -146,14 +315,17 @@ def create_app(
                 "status": exc.http_status,
                 "code": exc.code,
                 "detail": exc.message,
-                "request_id": request.headers.get("x-request-id"),
+                "request_id": request.state.request_id,
             },
             status_code=exc.http_status,
             media_type="application/problem+json",
         )
 
-    def actor_dep(request: Request) -> str:
-        return require_session(request, sessions)
+    async def actor_dep(request: Request) -> str:
+        actor = await require_session(request, sessions)
+        if actor != principal.actor:
+            raise HTTPException(status_code=403)
+        return actor
 
     RequireSession = Depends(actor_dep)
 
@@ -168,6 +340,8 @@ def create_app(
                 conn.close()
         except (OSError, sqlite3.Error):
             db_ok = False
+        if allow_remote:
+            return {"status": "ok" if db_ok else "error"}
         return {
             "status": "ok" if db_ok else "error",
             "schema_version": SCHEMA_VERSION,
@@ -182,23 +356,55 @@ def create_app(
         _login_attempts[client] = _login_attempts.get(client, 0)
         if _login_attempts[client] >= 10:
             raise AppError("rate_limited", "too many login attempts", http_status=429)
-        payload = await request.json()
+        try:
+            payload = read_json(await request.body())
+        except ValueError:
+            raise AppError("invalid_input", "invalid login body") from None
         token = payload.get("token") if isinstance(payload, dict) else None
         if not isinstance(token, str) or hash_token(token) != token_hash:
             _login_attempts[client] += 1
             raise AppError("unauthenticated", "invalid token", http_status=401)
         _login_attempts[client] = 0
-        cookie_value, csrf = sessions.issue("local")
-        response = JSONResponse({"actor": "local", "csrf_token": csrf})
+        cookie_value, csrf = sessions.issue(principal.actor)
+        response = JSONResponse({"actor": principal.actor, "csrf_token": csrf})
         response.set_cookie(
-            SESSION_COOKIE, cookie_value, max_age=SESSION_MAX_AGE_SECONDS,
-            httponly=True, samesite="strict", path="/",
+            SESSION_COOKIE,
+            cookie_value,
+            max_age=SESSION_MAX_AGE_SECONDS,
+            httponly=True,
+            samesite="strict",
+            secure=allow_remote,
+            path="/",
         )
         response.set_cookie(
-            CSRF_COOKIE, csrf, max_age=SESSION_MAX_AGE_SECONDS,
-            httponly=False, samesite="strict", path="/",
+            CSRF_COOKIE,
+            csrf,
+            max_age=SESSION_MAX_AGE_SECONDS,
+            httponly=False,
+            samesite="strict",
+            secure=allow_remote,
+            path="/",
         )
         return response
+
+    @app.get("/api/v1/summary", dependencies=[RequireSession])
+    def restricted_summary(request: Request):
+        account = request.query_params.get("account")
+        try:
+            principal.authorize("summary", account)
+            if not account or len(request.query_params.multi_items()) != 1:
+                raise PermissionError
+            ident = _resolve_account(pool, account)
+            with closing(pool.connect()) as conn:
+                row = conn.execute(
+                    "SELECT as_of_date,verification_status FROM account_snapshots "
+                    "WHERE account_id=? ORDER BY as_of_date DESC LIMIT 1",
+                    (ident,),
+                ).fetchone()
+            day = date.fromisoformat(row[0]).isoformat() if row else None
+            return dict(account=account, snapshot_date=day, verified=bool(row and row[1] == "verified"))
+        except (PermissionError, AppError, ValueError, OSError, sqlite3.Error):
+            raise HTTPException(404) from None
 
     def _dashboard_json(account_ref: str | None, as_of: date | None = None) -> dict[str, object]:
         conn = pool.connect()
@@ -360,30 +566,173 @@ def create_app(
         return _as_of(as_of)
 
     def journal_topics(cutoff):
-        if config.demo or allow_remote:
+        if config.demo or allow_remote or disable_cockpit:
             return {}
-        return visible_topics(db_path, min(clock.now(), cutoff))
+        cutoff = min(clock.now(), cutoff)
+        topics = visible_topics(db_path, cutoff)
+        if topics:
+            from ..app.calendar import register_utc_clock
+            from ..research_store import stamp
+
+            with closing(research_pool.connect()) as conn:
+                register_utc_clock(conn)
+                for topic in topics.values():
+                    topic["imports"] = [
+                        dict(r)
+                        for r in conn.execute(
+                            """SELECT pool, version FROM research_pool_versions
+                               WHERE source=? AND utc_instant(recorded_at)<=? ORDER BY pool,version""",
+                            (topic["source"], stamp(cutoff)),
+                        )
+                    ]
+        return topics
 
     def _render(request: Request, template: str, context: dict[str, object]):
         context.setdefault("demo", config.demo)
         context.setdefault("read_only", config.read_only)
-        context.setdefault("local_research", not (config.demo or allow_remote))
+        context.setdefault("research_disabled", disable_cockpit)
+        context.setdefault("local_research", not (config.demo or allow_remote or disable_cockpit))
         return _templates.TemplateResponse(request, template, context)
+
+    from ..app.queries import cockpit as cockpit_queries
+    from ..research_store import Book, cutoff as research_time
+
+    research_pool = DatabasePool(research_db) if research_db and not (allow_remote or demo) else pool
+
+    def read_cockpit(as_of, query, *args):
+        from contextlib import ExitStack
+
+        principal.authorize("read")
+        with ExitStack() as resources:
+            conn = resources.enter_context(closing(research_pool.connect()))
+            if query == cockpit_queries.cockpit:
+                ledger = conn if research_pool is pool else resources.enter_context(closing(pool.connect()))
+                args = (ledger, *args)
+            try:
+                return query(Book(conn, research_time(as_of, clock.now())), *args)
+            except (ValueError, KeyError) as exc:
+                raise AppError("invalid_research_query", str(exc)) from exc
+
+    @app.get("/api/v1/research/filings/{document_id}", dependencies=[RequireSession])
+    def check_filing(document_id: str, as_of: str | None = None):
+        return read_cockpit(as_of, cockpit_queries.filing_check, document_id)
+
+    @app.get("/research/filings", dependencies=[RequireSession])
+    def filing_page(request: Request, as_of: str | None = None, document_id: str | None = None):
+        def view(book):
+            data = dict(as_of=book.at, filings=cockpit_queries.filings(book), result=None, error=None)
+            if document_id:
+                try:
+                    data["result"] = cockpit_queries.filing_check(book, document_id)
+                except (ValueError, KeyError, OSError):
+                    data["error"] = "当前版本、核验或原件检查未通过。请核对截止时点与归档记录。"
+            return data
+        return _render(request, "research_filings.html", read_cockpit(as_of, view))
+
+    @app.get("/api/v1/research/company-profiles/{security_id}", dependencies=[RequireSession])
+    def api_company_profile(security_id: str, as_of: str | None = None):
+        return read_cockpit(as_of, cockpit_queries.company, security_id)
+
+    @app.get("/research/companies/{security_id}", dependencies=[RequireSession])
+    def company_detail(request: Request, security_id: str, as_of: str | None = None):
+        return _render(
+            request, "company_detail.html", dict(company=api_company_profile(security_id, as_of))
+        )
+
+    @app.get("/api/v1/research/valuations", dependencies=[RequireSession])
+    def valuations(as_of: str | None = None):
+        return read_cockpit(as_of, cockpit_queries.valuation_rows)
+
+    @app.get("/api/v1/research/pools", dependencies=[RequireSession])
+    @app.get("/api/v1/research/opportunity-list", dependencies=[RequireSession])
+    def opportunity_list(
+        as_of: str | None = None, q: str = "", unique: bool = False, order: str = "pool", page: int = 1
+    ):
+        return read_cockpit(as_of, cockpit_queries.opportunities, q, unique, order, page)
+
+    @app.get("/api/v1/research/cockpit", dependencies=[RequireSession])
+    def cockpit_view(account: str | None = None, as_of: str | None = None):
+        return read_cockpit(
+            as_of, cockpit_queries.cockpit, _resolve_account(pool, account) if account else None
+        )
+
+    @app.get("/api/v1/research/portfolio-review", dependencies=[RequireSession])
+    def portfolio_read(account: str, as_of: str | None = None):
+        return cockpit_view(account, as_of)["portfolio"]
+
+    @app.get("/api/v1/research/reviews", dependencies=[RequireSession])
+    def manual_reviews(as_of: str | None = None):
+        return read_cockpit(as_of, cockpit_queries.manual)
+
+    @app.get("/research/sources/{evidence_id}/{version}", dependencies=[RequireSession])
+    def evidence_bytes(evidence_id: str, version: int, as_of: str | None = None):
+        from fastapi.responses import Response
+        from ..research_store import original
+
+        def locate(book):
+            for r in book.rows("evidence", history=True):
+                if r["ref"]["object_id"] == evidence_id and r["ref"]["version"] == version:
+                    return original(book.conn, r["data"]["original_sha256"]).read_bytes()
+            raise ValueError("original unavailable")
+
+        return Response(
+            read_cockpit(as_of, locate),
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": 'attachment; filename="evidence.bin"'},
+        )
 
     @app.get("/login")
     def login_page(request: Request):
         return _render(request, "login.html", {})
 
+    def page_focus(account, as_of):
+        if not disable_cockpit:
+            return cockpit_view(account, as_of)
+        try:
+            at = research_time(as_of, clock.now())
+        except ValueError as exc:
+            raise AppError("invalid_date", "invalid cutoff") from exc
+        with closing(pool.connect()) as ledger:
+            data = (
+                cockpit_queries.ledger_input(ledger, _resolve_account(pool, account), at)
+                if account
+                else None
+            )
+        return dict(as_of=at, portfolio=data)
+
     @app.get("/", dependencies=[RequireSession])
-    def today_page(request: Request, as_of: date | None = None):
-        payload = _dashboard_json(None, as_of)
-        cutoff = end_of_day(as_of) if as_of else clock.now()
-        with closing(pool.connect()) as conn:
+    def today_page(request: Request, as_of: str | None = None, account: str | None = None):
+        focus = page_focus(account, as_of)
+        cutoff = datetime.fromisoformat(focus["as_of"])
+        evidence_day = now_shanghai(cutoff).date()
+        if cutoff < end_of_day(evidence_day):
+            evidence_day -= timedelta(days=1)
+        payload = _dashboard_json(account, evidence_day)
+        if (
+            not focus["portfolio"]
+            or focus["portfolio"]["limitations"]
+            or focus["portfolio"]["risk_status"] == "unknown"
+        ):
+            payload["risk"] = None
+            if not focus["portfolio"] or not focus["portfolio"]["reconstructed"]:
+                payload["positions"] = []
+            else:
+                for row in payload["positions"]:
+                    row["weight"] = None
+        with closing(research_pool.connect()) as conn:
             board = review_summary(conn, cutoff)
-        return _render(request, "today.html", {
-            "dashboard": payload, "topics": journal_topics(cutoff), "board": board,
-            "day": now_shanghai(cutoff).date(), "labels": REVIEW_LABELS,
-        })
+        return _render(
+            request,
+            "today.html",
+            {
+                "dashboard": payload,
+                "focus": focus,
+                "topics": journal_topics(cutoff),
+                "board": board,
+                "day": now_shanghai(cutoff).date(),
+                "labels": REVIEW_LABELS,
+            },
+        )
 
     @app.get("/data", dependencies=[RequireSession])
     def data_page(request: Request):
@@ -397,7 +746,9 @@ def create_app(
             conn.close()
 
     @app.get("/portfolio/{account_ref}", dependencies=[RequireSession])
-    def portfolio_page(request: Request, account_ref: str, as_of: date | None = None):
+    def portfolio_page(request: Request, account_ref: str, as_of: str | None = None):
+        focus = page_focus(account_ref, as_of)
+        as_of = now_shanghai(datetime.fromisoformat(focus["portfolio"]["ledger_cutoff"])).date()
         account_id = _resolve_account(pool, account_ref)
         conn = pool.connect()
         try:
@@ -405,14 +756,26 @@ def create_app(
             holdings = portfolio_queries.holdings_at(conn, account_id, day)
             snapshot_date, position_rows = portfolio_queries.positions(conn, account_id, day, holdings=holdings)
             risk = portfolio_queries.risk_view(conn, account_id, day, holdings=holdings)
-            return _render(request, "portfolio.html", {
-                "account_ref": account_ref,
-                "snapshot_date": snapshot_date,
-                "positions": to_json(position_rows),
-                "as_of": day.isoformat(),
-                "holdings_status": holdings.status,
-                "risk": None if risk is None else to_json(risk),
-            })
+            position_rows = to_json(position_rows)
+            if focus["portfolio"]["limitations"]:
+                risk = None
+                if not focus["portfolio"]["reconstructed"]:
+                    position_rows = []
+                for row in position_rows:
+                    row["weight"] = None
+            return _render(
+                request,
+                "portfolio.html",
+                {
+                    "focus": focus,
+                    "account_ref": account_ref,
+                    "snapshot_date": snapshot_date,
+                    "positions": position_rows,
+                    "as_of": day.isoformat(),
+                    "holdings_status": holdings.status,
+                    "risk": None if risk is None else to_json(risk),
+                },
+            )
         finally:
             conn.close()
 
@@ -435,7 +798,8 @@ def create_app(
     def company_research(symbol: str, as_of: str | None = None, period: str | None = None):
         from ..company_products import company_report
         from ..issuer_review import baseline
-        with closing(pool.connect()) as conn:
+
+        with closing(research_pool.connect()) as conn:
             try:
                 stamp = as_of or clock.now().isoformat()
                 return dict(company_report(conn, symbol, stamp, period), baseline=baseline(conn, symbol, stamp, period))
@@ -446,7 +810,8 @@ def create_app(
     def research_evidence(as_of: str | None = None, industry: str | None = None, segment: str | None = None,
                           symbol: str | None = None, period: str | None = None):
         from ..app.queries.industries import company_evidence_cards
-        with closing(pool.connect()) as conn:
+
+        with closing(research_pool.connect()) as conn:
             try:
                 return company_evidence_cards(conn, as_of or clock.now().isoformat(), industry=industry,
                                               segment=segment, symbol=symbol, period=period)
@@ -459,7 +824,7 @@ def create_app(
         from ..research_sources import SOURCES
 
         cutoff = as_of or clock.now().isoformat()
-        with closing(pool.connect()) as conn:
+        with closing(research_pool.connect()) as conn:
             return [source_health(conn, sid, cutoff) for sid in SOURCES]
 
     from ..app.queries.industries import REPORTS
@@ -469,14 +834,14 @@ def create_app(
 
     @app.get("/api/v1/research/overview", dependencies=[RequireSession])
     def overview_api(as_of: str | None = None):
-        with closing(pool.connect()) as conn:
+        with closing(research_pool.connect()) as conn:
             return research_board(conn, journal_cutoff(as_of))
 
     def research_context(cutoff, industry=None, report=None):
         from ..macro_models import load_research_registry
 
         topics = journal_topics(cutoff)
-        with closing(pool.connect()) as conn:
+        with closing(research_pool.connect()) as conn:
             board = research_board(conn, cutoff, industry=industry, industry_report=report)
             attach_local_topics(conn, board, topics)
         return {
@@ -504,7 +869,7 @@ def create_app(
         visible = (edition_at(cutoff) or EDITIONS[0])["industries"]
         if industry not in visible or industry not in REPORTS:
             raise AppError("not_found", "unknown research industry at cutoff", http_status=404)
-        with closing(pool.connect()) as conn:
+        with closing(research_pool.connect()) as conn:
             options = {}
             if any((segment, symbol, period)):
                 if industry == "electronics" and not (symbol or period):
@@ -544,8 +909,11 @@ def create_app(
             raise AppError("invalid_comparison", str(exc)) from exc
 
     @app.get("/research/opportunities", dependencies=[RequireSession])
-    def opportunity_form(request: Request):
-        return _render(request, "opportunities.html", {"rows": None, "comparison": ""})
+    def opportunity_form(
+        request: Request, as_of: str | None = None, q: str = "", order: str = "pool", page: int = 1
+    ):
+        saved = opportunity_list(as_of, q, True, order, page)
+        return _render(request, "opportunities.html", {"rows": None, "comparison": "", "saved": saved})
 
     @app.post("/research/opportunities", dependencies=[RequireSession])
     async def opportunity_result(request: Request):
@@ -570,30 +938,45 @@ def create_app(
     def local_research_cutoff(as_of):
         if config.demo or allow_remote:
             raise AppError("not_found", "research pools require a local console", http_status=404)
-        return journal_cutoff(as_of)
+        try:
+            return datetime.fromisoformat(research_time(as_of, clock.now()))
+        except ValueError as exc:
+            raise AppError("invalid_date", "invalid cutoff") from exc
 
     @app.get("/research/pools", dependencies=[RequireSession])
-    def research_pools(request: Request, as_of: str | None = None):
-        from ..research_pools import queue
-        cutoff = local_research_cutoff(as_of)
-        with closing(pool.connect()) as conn:
-            cards = queue(conn, cutoff)
-        return _render(request, "research_pools.html", {"cards": cards, "cutoff": cutoff})
+    def research_pools(
+        request: Request,
+        as_of: str | None = None,
+        q: str = "",
+        unique: bool = False,
+        page: int = 1,
+        order: str = "pool",
+    ):
+        saved = opportunity_list(as_of, q, unique, order, page)
+        return _render(
+            request,
+            "research_pools.html",
+            dict(cards=saved["cards"], saved=saved, cutoff=local_research_cutoff(as_of)),
+        )
 
     @app.get("/research/reviews", dependencies=[RequireSession])
     def research_reviews(request: Request, as_of: str | None = None):
         from ..research_cycle import reviews
         cutoff = local_research_cutoff(as_of)
-        with closing(pool.connect()) as conn:
+        with closing(research_pool.connect()) as conn:
             items = reviews(conn, cutoff.isoformat())
         items.sort(key=lambda row: (row["outcome"] != "pending", not row["evidence"]["hypothesis_hits"]))
-        return _render(request, "research_reviews.html", {"items": items, "cutoff": cutoff})
+        return _render(
+            request,
+            "research_reviews.html",
+            {"manual": manual_reviews(as_of), "items": items, "cutoff": cutoff},
+        )
 
     @app.get("/research/reviews/{item_id}", dependencies=[RequireSession])
     def research_original(item_id: str, as_of: str | None = None):
         from ..research_cycle import original
         cutoff = local_research_cutoff(as_of)
-        with closing(pool.connect()) as conn:
+        with closing(research_pool.connect()) as conn:
             try:
                 return original(conn, item_id, cutoff.isoformat())
             except ValueError as exc:

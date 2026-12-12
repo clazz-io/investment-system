@@ -1,5 +1,11 @@
 # Migration Verification
 
+## 2026-12-12 · R0 / R1
+
+本轮基线、任务判定、回归记录与未验收项见 [投资驾驶舱实施记录](research-verification.md#r0r1-交付矩阵)。按 [双库演练](cli.md#r1-本机演练) 和 [恢复步骤](local-data.md#v7-完整恢复演练) 复现。下方为早期迁移记录，不代表 v7 的测试结果。
+
+## Earlier migration
+
 Verified locally on 2026-10-18, macOS:
 
 - Python 3.13: clean virtualenv, editable install, all 269 tests passed.
@@ -24,7 +30,7 @@ Not verified here: Linux/WSL2 execution and Python 3.11. CI is configured for
 macOS/Linux on Python 3.11, 3.12 and 3.13 but has not run on GitHub yet.
 Native Windows Python is unsupported. At the initial migration checkpoint, no
 remote repository had been created or pushed. Subsequent publication and CI
-results can be checked in the private GitHub repository and its Actions history.
+results can be checked in the GitHub repository and its Actions history.
 An independent reviewer could not complete because its execution quota was
 unavailable. The scripts received a local read-through; this is not an
 independent-review approval.

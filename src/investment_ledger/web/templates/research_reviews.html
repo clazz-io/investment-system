@@ -8,6 +8,13 @@
 </div>
 <p class="muted">截至 {{ cutoff }} · 待复核 {{ items|selectattr('outcome','equalto','pending')|list|length }} / {{ items|length }} 项</p>
 <p>优先查看命中观察方向的待办。卡片按收件时的研究池版本展示，指标变化的影响仍需核实。</p>
+{% for r in manual %}
+<article class="card research-detail">
+{% if r.security_id %}<a href="/research/companies/{{ r.security_id }}{{ query }}">查看逻辑与估值版本</a>{% endif %}
+<h2>人工关联 · {{ r.data.reason }}</h2><p>{{ r.data.locator }} · 逻辑 v{{ r.data.base.version }} · <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>
+{% set ref=r.data.proof.subject_ref %}<a href="/research/sources/{{ ref.object_id }}/{{ ref.version }}{{ query }}">原件</a>
+{% if r.decision %}{{ r.decision.data.outcome|cockpit_label }} · {{ r.decision.data.note }} · <time title="{{ r.decision.recorded_at }}">{{ r.decision.recorded_at|local_instant }}</time>{% else %}待人工复核{% endif %}</article>
+{% endfor %}
 {% for row in items %}
   {% set c = row.card %}
   {% set e = row.evidence %}

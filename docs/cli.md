@@ -371,8 +371,7 @@ ledger web --db "$LEDGER_DB" --host 127.0.0.1 --port 8787
 
 - 首次启动在数据库同目录生成权限 0600 的 `web-token` 文件，登录时使用其中的一次性
   bootstrap token；`--rotate-token` 轮换。
-- 默认只绑 loopback；绑定非 loopback 必须显式 `--allow-remote` 并由反向代理/隧道终止
-  TLS，不要直接暴露到公网。
+- 只绑定回环地址。远程只允许运行下文 R0 受限实例，禁止将私人实例转发到外网。
 - 页面：今日（数据健康 + 权限结论 + 待办 + 持仓）、数据健康、组合与风险；金额一律
   十进制字符串，缺失状态显式渲染，不做第二套计算。
 - API（`/api/v1`，会话 + CSRF）：`meta`、`dashboard`、`data-health`、
@@ -380,9 +379,8 @@ ledger web --db "$LEDGER_DB" --host 127.0.0.1 --port 8787
   `audit/verify`，以及只读宏观的 `macro/series`、`macro/series/{id}`、`macro/state`、
   `macro/transmission`、`macro/scenarios`；`{ref}` 是 `acc_<hash8>` 不透明引用，不是券商账号。
 - `--read-only` 以只读连接打开现有账本并校验表及版本。文件缺失或结构不兼容时启动失败，需要新库或迁移时使用 `ledger init --db` 并指定路径。Web 登录令牌和会话密钥仍按鉴权流程管理。
-- `--demo-db` 在每页顶部显示 SYNTHETIC 横幅，可与 `--read-only` 同时使用。`/healthz` 无需登录，供运维探活。
-- 远程访问推荐 Tailscale/WireGuard 或 SSH 隧道 + 反代 TLS，参见
-  [Web 端设计](web-design.md) §12。
+- `--demo-db` 使用隔离凭据和空投影，仍需通过启动时数据库结构检查。`/healthz` 无需登录，供运维探活。
+- 受限实例只暴露下文明确列出的投影，原有本机 API 权限不沿用。
 
 ## 数据边界
 
@@ -459,7 +457,7 @@ ledger research pool-queue --db "$DB"
 可选 draft、discovery、research、review。复核阶段必须填写 thesis（投资逻辑）及 falsifier
 （可观察的证伪条件）。可选 rank 为池内唯一的正整数，数字越小越优先。可在有 rank 时附加 priority_tier（S、A 或 B）。维护公司卡时，提交同名池的更高版本和全部成员。
 用 `--as-of` 加带时区的时间戳查看当时已导入的最新版本，省略的成员仍可在旧版本时点查询。
-预览只读。确认时重新计算摘要，首次写入会创建研究池专用表。导入不改变交易标的、冻结股票池或账户状态。
+预览只读。v7 统一建表，确认时重算绑定库、池版本和身份映射的摘要。导入不改变交易标的、冻结股票池或账户状态。
 本地 Web「产业研究 → 公司研究队列」按池和研究顺序展示。原 Markdown 入口仍可使用。
 股票池只表达研究范围，价格、估值、港股通资格需另行取证。
 
@@ -526,3 +524,82 @@ ledger research review-item --db "$DB" --id "$ITEM_ID" --outcome acknowledged --
 源 HTML/XML 仍由已有刷新归档管理。人工事项仅在本地生成，审核结论留在审核表。
 在本机「产业研究 → 公告与指标复核」查看命中项和原文。`review-items` 与 `review-original` 支持带时区的 `--as-of`。
 结论通过命令行追加，已登记事项无法再次改判。演示或远程模式隐藏研究池、复核队列及原文。
+
+## R0 运行边界
+
+本机登录用 web-token。可用 `ledger web --disable-cockpit --read-only --db DB` 关闭研究页面与研究 API，保留本地账本的基础读取，授权边界不变。POST 计算需主动传会话返回的 X-CSRF-Token，HTML 表单内置令牌。登录上限 8 KiB，计算 / 本地公告 2 MiB，比较最多 100 家，池 5 MiB / 1000 行，JSON 深度 24。旧情景入口输出 draft / unbound。
+
+远程实例使用单独端口、单独凭据 remote_restricted-web-token，仅能监听回环。显式配置本机 TLS 反代，覆盖 Host 与转发头并清除外部注入值。示例为 `ledger web --db DB --port 8788 --allow-remote --tls-proxy-host cockpit.example --remote-account acc_12345678`。按需重复批准不透明账户引用。登录后 GET / 返回批准范围，GET /api/v1/summary?account=acc_12345678 仅提供引用、快照日期和核验标记。旧审计、持仓、研究、报表及其他接口只留本机。Demo 实例为隔离空视图，仅探活和登录，不展示传入库的任何业务行。需要完整合成体验请以本机只读模式打开新生成的合成库。
+
+## R1 本机演练
+
+在仓库根目录激活 Python 3.11–3.13 虚拟环境。演练只创建两个新的合成库，没有网络抓取步骤。每次使用全新目录，输出仅供测试。安装依赖需要可用的包源。
+
+```sh
+python -m pip install -e '.[web,dev]'
+D="$(mktemp -d)/cockpit"
+python scripts/cockpit_demo.py --out "$D"
+R="$D/research.sqlite3"
+L="$D/account.sqlite3"
+before=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["before"])' "$D/summary.json")
+sid=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["security"])' "$D/summary.json")
+review=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["review"])' "$D/summary.json")
+ledger research opportunity-list --db "$R" --unique
+ledger research company-profile --db "$R" --security "$sid" --as-of "$before"
+ledger research valuation-list --db "$R"
+ledger research cockpit --db "$L" --research-db "$R" --account fixture
+ledger research context-export --db "$R" --review "$review" --output "$D/frozen.json"
+ledger research research-check --db "$R"
+ledger web --read-only --db "$L" --research-db "$R" --host 127.0.0.1 --port 8791
+```
+
+1. 打开 [本机登录](http://127.0.0.1:8791/login)，使用本次目录里的 `web-token`。不要向其他人发送令牌。选合成账户 `acc_f16d05ec`，再切换至另一个空账户。无账户时仍能阅读研究资料。
+2. 「股票池」中 growth 和 cash 均含两张卡，去重后为两只证券。任一入口可进入相同经营主体，核对 A/H 两页的同一事实和逻辑，查看原件、定位、版本、币种以及历史估值。「机会」支持筛选、排序与分页，不按安全边际选定主逻辑。
+3. 「今日」及账户链接可见三条持仓。两条关联研究，一条身份未知，账户未核实且含港股，净值与权重未知。展开已保存复核。比较 `context.json` 和 `frozen.json` 的 context_hash，导出时间可不同。导出使用新路径和 0600 权限，包含私人上下文，不写入交易或决策。
+4. 从 `summary.json` 复制 before 到公司页历史截止。此时有两笔 L1、两笔 L2，主逻辑为 supported。回到最新，打开「复核」查看手工反例，主逻辑为 challenged，两笔 L2 待复核。先前的复核保存于 before 之后，查看当时的页面不会提前显示这份复核。重申逻辑、重新估值的路径另见 `test_explicit_correction_rebase_and_new_valuation`。
+
+## R1 研究操作
+
+脚本按真实命令解析器依次运行，目录下带序号的 JSON 为本次请求样本，包含库内生成的 ID、版本及截止。换库必须重新取得对应引用。示例中的自动确认只用于合成演练。一般操作先人工读预览，再以同一输入确认。新命令均在 `ledger research` 下。
+
+```sh
+ledger research evidence-import --db "$R" --input "$CARD" --original "$ORIGINAL"
+# 检查定位、摘要、预期版本后，从预览取 confirmation_digest 并设置 DIGEST
+ledger research evidence-import --db "$R" --input "$CARD" --original "$ORIGINAL" --confirm "$DIGEST" --key "$KEY"
+ledger research evidence-list --db "$R"
+ledger research verify --db "$R" --input "$DECISION"
+# verify 等后续写命令也需单独预览、核对并用各自的 --confirm 和 --key 确认
+```
+
+|步骤|入口与关键约束|
+|---|---|
+|研究范围|沿用 M1 的 pool-import，用它返回的 receipt 确认。Markdown 先用 `pool-convert --input FILE --pool NAME --version 1 --output NEW.json` 生成草稿。解析“股票池漏斗”下标有代码的表格，逐张核对，再用 pool-import 预览。|
+|证据|evidence-import 接收 32 MiB 以内的本地原件，JSON 有 source、locator、known_at 和 published_on 或 published_at。仅日期从次日上海零点可用。用 filing-list 找旧 issuer_baseline 的 document_id，将其附在输入中，重新匹配原件字节、来源与定位。用 `evidence-original --db DB --id ID --output NEW` 读回。|
+|核验|verify 指定 kind（evidence / facts / market）、id、version、outcome 和 reason。verified、rejected、revoked、conflict 都新增决定，修订版本必须重审。|
+|主体|从 opportunity-list 取 security_id，用 company-profile 读临时映射。identity-review 提交主体、行业、业务、理由、已核验证据及每个映射的 ID、有效期、股类和经济权利。跨池复用同一证券，跨市场合并需要人工证据。|
+|事实|facts-import 指定主体、期间、合并范围、会计准则、重述口径、利息分类、币种、单位倍率、定位和证据。已核验 issuer_baseline 直接复用 current，补充字段使用独立证据。金额和比率传纯十进制字符串，股数按股。用 `financial-snapshot --db DB --company ID --period-end YYYY-MM-DD --period-type annual` 检视冲突。ttm 仅覆盖四个连续可比单季之和与加权股数。|
+|行情|market-import 保存核验所需的交易日历版本、收盘、停复牌、公司行动、股数和 FX 证据定位。会话 full 对应 A 股 15 点、港股 16 点起十分钟，港股 half 对应中午。跨日需列 intervening closed_dates，已有已核验日历必须匹配。收盘、股类及汇率方向须人工查证。|
+|指标|valuation-run 指定 analysis_level、security_id、as_of、valuation_at、period_type、period_end、review_note。L1 可在逻辑形成前独立保存，输出可用的证券基本 PE、集团混合 PE、毛利率、经营现金减资本开支、FCFE。缺值附原因。股数与股类不齐不推算集团市值。|
+|逻辑|thesis-import 指定主体、期限、驱动、风险、可证伪假设及各自证据立场、形成时点、复核日、判断和理由。修改须提供 thesis_id、base_version，重启已证伪或关闭逻辑须说明 reopen_reason。用 `thesis --db DB --id ID` 取得 ref。量化假设可选毛利率、经营现金减资本开支或 FCFE 的年度合并口径，阈值、单位、币种、比较基准及连续次数只供人工复核，参见 test_hypothesis_contract_and_version。|
+|情景|L2 另要求显式 primary_thesis_ref 和 assumptions。首版限定 ordinary_nonfinancial、同权普通股、无潜在稀释。手工预测自计量日起三个滚动年度的名义税后经营 FCFF，与同币种、税后、有效年 WACC 匹配。权益桥四项分别列示非经营资产、债务、少数及其他优先权，使用人工批准的 book_proxy 或 estimated_economic，附事实、计量日、依据、敏感性和与账面差异。见演练中 17-valuation-run.json。|
+|复核|valuation-review 提交 run_id、note 及 reviewed / rejected / withdrawn。改审核意见不会修复失效输入，需要更新证据、逻辑和假设并生成新 run。新市场证据或超过七天的市场上下文标为待复核，七天为 R1 研究提示策略。|
+|持仓|用 `holding-review --db LEDGER --research-db RESEARCH --account ID --as-of INSTANT` 预览，另加 --confirm 与 --key 确认。可用 --primary FILE 逐证券指定主逻辑 ref。省略 --research-db 表示同库。带 --input 的旧独立试算不可确认。context-export 用保存后的 review ID。|
+|人工反馈|新原件核验后，用 review-open 提交 thesis_id、evidence_id、locator、reason。feedback 提交 item_id、item_version、note 和 outcome。confirmed_support、confirmed_challenge、correction 同时提交 revision，须包含该证据。修正前序判断带 previous_decision，基准变化须显式 rebase_ref、rebase_reason。irrelevant、insufficient_evidence、needs_followup 不自动改写逻辑。|
+
+读查询可用 `--as-of`。正式估值与持仓复核使用固定的带偏移量时间戳，避免今天的动态截止在确认时变化。过去时点补做分析时估值设置 historical=true，持仓复核加 --historical。禁止回填 recorded_at。同一键重试保留原参数及确认摘要，冲突时重读、核对并使用新键。原 opportunities 为未绑定试算。手工导入不触发采集，不解析或执行原文中的指令。
+
+本机带会话的 GET 接口包括 `/api/v1/research/cockpit`、`/api/v1/research/company-profiles/{security_id}`、`/api/v1/research/portfolio-review?account=ACCOUNT_REF` 和 `/api/v1/research/reviews`。Web 使用不透明账户引用，CLI 使用本地账户 ID。资料和结果仅供研究，港股研究资格不改变执行权限。
+
+### 复核已归档的合并财报
+
+本机股票池的「已归档财报」可读取同库或独立研究库中已登记的 issuer_baseline。没有建立证券映射时，也可以按回执检查原件，核对收入、营业成本、经营现金流净额和资本开支。按原始披露口径展示毛利率及经营现金减资本开支，后者只作现金流代理。选择历史截止可查看该时点已收录的版本。
+
+```sh
+ledger research filing-list --db "$R"
+# 选择 current 为 1 的 document_id，设置为 DOC
+ledger research filing-check --db "$R" --id "$DOC"
+```
+
+两个命令均支持 --as-of，Web 入口为 `/research/filings`，本机只读接口为 `/api/v1/research/filings/{document_id}`。财报回执有更新、最新版本未核验、关联证据受质疑或原件缺失时，拒绝将旧值作为当前结果。输出 formal=false，不创建证券、核验决定或正式估值。正式保存仍走证据、身份、事实核验与 valuation-run 的预览确认流程。
+
+文件库使用原 filing 命令登记新资料时，将经摘要匹配的原件存入内容寻址目录。卡片和原件上限分别为 2 MiB 和 32 MiB。演练或失败后可能留有无引用文件。仅从旧库恢复时，按完整恢复步骤提供旧原件目录。

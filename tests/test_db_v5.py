@@ -38,7 +38,13 @@ class SchemaV5Tests(unittest.TestCase):
                     "SELECT name FROM sqlite_master WHERE type = 'table'"
                 )
             }
-            self.assertEqual("6", SCHEMA_VERSION)
+            self.assertEqual(
+                "6",
+                conn.execute(
+                    "SELECT CAST(version AS TEXT) FROM schema_migrations WHERE version=6"
+                ).fetchone()[0],
+            )
+            self.assertEqual("7", SCHEMA_VERSION)
             self.assertEqual(SCHEMA_VERSION, conn.execute(
                 "SELECT value FROM schema_meta WHERE key = 'schema_version'"
             ).fetchone()["value"])

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% from "cockpit_macros.html" import valuation %}
+{% block title %}{{ company.profile.data.name }} · 公司档案{% endblock %}
+{% block content %}
+{% set c=company %}{% set t=c.as_of|urlencode %}
+<a href="/research/pools?as_of={{ t }}">← 公司研究队列</a>
+<section class="card research-detail">
+<h1>{{ c.profile.data.name }} · {{ '身份已核验' if c.identity_status=='verified' else '身份或股类未核验' }}</h1>
+<p>{{ c.profile.data.business|default('业务待核实') }} · {{ c.profile.data.industry|default('行业未知')|cockpit_label }}</p>
+<p>同一主体　{% for x in c.listings %}<a href="/research/companies/{{ x.security_id }}?as_of={{ t }}">{{ x.exchange }} {{ x.code }} {{ x.quote_ccy }}</a>　{% endfor %}</p>
+<form class="cockpit-tools"><label>回看截止 <input name="as_of" value="{{ c.as_of }}"></label> <button>查看当时版本</button> <a href="?">最新</a></form>
+</section>
+<section class="card research-detail"><h2>投资逻辑与重大反例</h2>
+{% for r in c.thesis_history|reverse %}{% set x=r.data %}
+<h3>v{{ r.ref.version }}　{{ x.headline }} · <span title="{{ x.status }}">{{ x.status|cockpit_label }}</span> · <code>{{ r.ref.object_id }}</code></h3>
+<p>{{ x.reason }}　{{ x.risks }} · 记录 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time> · 复核日 {{ x.review_due or '待定' }}</p>
+{% for h in x.hypotheses %}<p>{{ h.claim }} · 证伪条件 {{ h.falsifier }}</p>
+{% if h.metric_id %}<p>{{ h.metric_id }} · {{ h.period_type }} · {{ h.scope }} · {{ h.operator }} {{ h.threshold }} {{ h.threshold_unit }} {{ h.currency }} · 连续 {{ h.confirmation_count }} 次仅供人工复核</p>{% endif %}{% endfor %}
+{% if x.falsifier %}{{ x.falsifier }}{% endif %}
+{% else %}<p>逻辑待建立</p>{% endfor %}
+{% for r in c.feedback %}<p>人工反馈 <span title="{{ r.data.outcome }}">{{ r.data.outcome|cockpit_label }}</span> · {{ r.data.note }} · <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>{% endfor %}
+</section>
+<section class="card research-detail"><h2>合并财务与原件</h2>
+{% for r in c.facts %}{% set x=r.data %}
+<h3>{{ x.period_end }} · {{ x.period_type|cockpit_label }} · v{{ r.ref.version }} · {{ r.verification|cockpit_label }}</h3>
+<p>金额单位 {{ x.currency }} · 股数单位 股 · {{ x.locator }} · 收录 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>
+<dl class="metrics">{% for k,v in x['values'].items() %}<div><dt>{{ k|cockpit_label }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>
+{% else %}<p>未登记合并事实</p>{% endfor %}
+{% for r in c.evidence %}<p><a href="/research/sources/{{ r.ref.object_id }}/{{ r.ref.version }}?as_of={{ t }}">原件 v{{ r.ref.version }}</a> · {{ r.data.source }} · {{ r.data.locator }} · {{ r.verification|cockpit_label }} · SHA-256 <code>{{ r.data.original_sha256 }}</code></p>{% endfor %}
+</section>
+<section class="card research-detail"><h2>已保存估值与历史</h2>
+{% for r in c.valuations|reverse %}{{ valuation(r) }}
+{% if r.assumptions %}<details><summary>主逻辑、情景依据与权益桥接</summary><p>{{ r.assumptions.selection_reason }} · {{ r.assumptions.rationale }} · 失效条件 {{ r.assumptions.invalidation }}</p>
+<p>主逻辑 <code>{{ r.data.primary_thesis_ref.object_id }}</code> v{{ r.data.primary_thesis_ref.version }} · 经营驱动 {{ r.assumptions.operating_drivers }} · 与历史差异 {{ r.assumptions.historical_difference }}</p>
+{% for key,case in r.assumptions.cases.items() %}<p>{{ key|cockpit_label }} · 三年 FCFF（{{ r.assumptions.model_currency }}） {{ case.fcff|join(' / ') }} · WACC {{ case.wacc }} · g {{ case.g }} · {{ case.rationale }}</p>{% endfor %}
+{% for item in r.assumptions.bridge %}<p>{{ item.claim_or_asset_id|cockpit_label }} · {{ item.amount }} {{ item.currency }} · {{ item.value_basis|cockpit_label }} · {{ item.rationale }} · {{ item.sensitivity }} · 对账差额 {{ r.data.result.bridge_differences[item.claim_or_asset_id] }}</p>{% endfor %}</details>{% endif %}
+{% else %}<p>估值未覆盖</p>{% endfor %}
+<a href="/research/opportunities?as_of={{ t }}">查看机会与独立试算</a></section>
+{% endblock %}

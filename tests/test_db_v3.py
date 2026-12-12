@@ -145,7 +145,8 @@ class V3MigrationTests(unittest.TestCase):
                     "SELECT version FROM schema_migrations"
                 )
             }
-            self.assertEqual({3, 4, 5, 6}, versions)
+            self.assertEqual({3, 4, 5, 6}, versions - {7})
+            self.assertIn(7, versions)
         finally:
             conn.close()
         self.assertFalse((self.root / "backups").exists())

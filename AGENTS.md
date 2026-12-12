@@ -16,3 +16,6 @@
 - Use `scripts/backup_db.py` for SQLite snapshots, not a copy of a live DB file.
 - Do not push, upload data, create a remote or change repository visibility
   unless the user explicitly asks for that operation.
+- For cockpit changes, follow `docs/architecture-charter.md` and the release
+  contracts in `docs/core-loop-development-design.md`. Record design conflicts
+  in `docs/architecture.md` before changing accounting, risk or replay semantics.

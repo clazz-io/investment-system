@@ -13,8 +13,9 @@
       <a class="brand" href="/">投资账本</a>
       <a href="/">今日</a>
       {% if account_ref is defined %}<a href="/portfolio/{{ account_ref }}">组合</a>{% endif %}
+      {% if local_research and request.url.path!='/login' %}<a href="/research/pools">股票池</a><a href="/research/opportunities">机会</a>{% endif %}
       <a href="/sectors">板块</a>
-      <a href="/research{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">产业研究</a>
+      {% if not research_disabled %}<a href="/research{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">产业研究</a>{% endif %}
       <a href="/data">数据</a>
     </nav>
     <span class="muted">只读控制台{% if read_only %} · 只读模式{% endif %}</span>

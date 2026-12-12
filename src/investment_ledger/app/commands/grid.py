@@ -54,6 +54,12 @@ def register_filing(conn, clock, card, raw, revision, reviewed):
         namespace = industry
     if type(revision) is not int or revision < 0:
         raise ValueError("invalid filing revision")
+    # A receipt must stay recoverable even if the input file is later moved.
+    # A transaction failure can leave an unreferenced, content-addressed file.
+    from ...research_store import archive, archive_original
+
+    if conn.execute("pragma database_list").fetchone()[2]:
+        archive_original(archive(conn), raw, "")
     payload = dict(card, verification_status="verified" if reviewed else "unverified")
     body = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     digest = sha256_bytes(body.encode())

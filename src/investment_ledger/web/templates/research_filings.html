@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}已归档财报 · 投资账本{% endblock %}
+{% block content %}
+{% set t=as_of|urlencode %}
+<div class="research-header">
+  <h1>已归档财报</h1>
+  <a href="/research/pools?as_of={{ t }}">返回股票池</a>
+</div>
+<p>上海时间 {{ as_of|local_instant }} · 按截止时点选取每期最新回执。仅复算合并口径，未保存正式估值或新增核验。</p>
+{% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+{% if result %}
+<section class="card research-detail">
+  <h2>{{ result.symbol }} · {{ result.period_end }} · {{ result.currency }}</h2>
+  <dl class="metrics">
+  {% for k,v in result.inputs.items() %}<div><dt>{{ k|cockpit_label }}</dt><dd>{{ v }}</dd></div>{% endfor %}
+  {% for k,v in result.metrics.items() %}<div><dt>{{ k|cockpit_label }}</dt><dd title="{{ v }}">{{ v|display_number }}</dd></div>{% endfor %}
+  </dl>
+  {% if result.missing %}<p>收入为零，毛利率未知。</p>{% endif %}
+  <p>毛利率以小数显示。{{ result.basis }} · {{ result.limitations }}</p>
+  <p>{{ result.locator }} · {{ result.source }}</p>
+  <details><summary>已核对原件摘要</summary><code>{{ result.original_sha256 }}</code></details>
+</section>
+{% endif %}
+<section class="card research-detail">
+  <h2>选择公司与回执</h2>
+  {% for d in filings|reverse if d.current %}
+  <p><a href="?as_of={{ t }}&amp;document_id={{ d.document_id|urlencode }}">{{ d.subject_id }} · v{{ d.version }}</a>　收录于 {{ d.created_at|local_instant }}</p>
+  {% else %}<p>截止时点没有可见的合并年报回执。</p>{% endfor %}
+</section>
+{% endblock %}

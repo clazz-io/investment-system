@@ -4,8 +4,6 @@ from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 import json
-import os
-import tempfile
 
 from .app.commands.research import import_release, record_failure
 from .app.ports import SystemClock
@@ -14,7 +12,9 @@ from .app.queries.industries import REPORTS
 from .app.queries.research import catalog, source_health
 from .app.uow import connect_readonly
 from .db import connect
+from .boundaries import bounded
 from .ids import sha256_bytes
+from .research_store import archive_original
 from .research_sources import MAX_BYTES, SOURCES, fetch, validate_url
 
 
@@ -39,8 +39,15 @@ def register(sub):
     holdings = commands.add_parser("holding-review", help="compare observed exposures with candidate research cards")
     holdings.add_argument("--account", required=True)
     holdings.add_argument("--db", required=True)
-    holdings.add_argument("--research-db", type=Path, help="optional separate read-only database for research pools")
-    holdings.add_argument("--input", type=Path, required=True)
+    holdings.add_argument(
+        "--research-db",
+        type=Path,
+        help="optional separate research database, writable only for confirmed review",
+    )
+    holdings.add_argument("--input", type=Path)
+    from . import cockpit_cli
+
+    cockpit_cli.register(commands, holdings)
     comparison = commands.add_parser("opportunities", help="compare three-year enterprise DCF scenarios")
     comparison.add_argument("--input", type=Path, required=True)
     imp_pool = commands.add_parser("pool-import", help="preview a local research pool JSON snapshot")
@@ -147,19 +154,6 @@ def register(sub):
         parser.add_argument("--json", action="store_true", help="JSON output (default)")
 
 
-def archive_original(directory, data, suffix):
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / (sha256_bytes(data) + suffix)
-    with tempfile.NamedTemporaryFile(dir=directory) as temp:
-        temp.write(data)
-        temp.flush()
-        try:
-            os.link(temp.name, target)
-        except FileExistsError:
-            if target.read_bytes() != data:
-                raise ValueError("archived content differs from its digest")
-
-
 def ingest(conn, args, clock):
     sid, url = args.series, args.url
     validate_url(SOURCES[sid], url)
@@ -202,10 +196,21 @@ def ingest(conn, args, clock):
 
 
 def execute(args):
+    from . import cockpit_cli
+
+    if args.research_command in (*cockpit_cli.READS, *cockpit_cli.COMMANDS, "pool-convert") or (
+        args.research_command == "holding-review" and args.input is None
+    ):
+        return cockpit_cli.execute(args)
+    if args.research_command == "holding-review" and (
+        args.confirm or args.key or args.as_of or args.historical or args.primary
+    ):
+        raise ValueError("legacy experiment cannot be confirmed")
     if args.research_command == "opportunities":
         from .opportunities import compare
         from .research_pools import read_json
-        return compare(read_json(args.input.read_text(encoding="utf-8")))
+
+        return compare(read_json(bounded(args.input)))
     if args.research_command == "strategy":
         return strategy(args.industry, args.segment, args.symbol, as_of=args.as_of)
     if args.research_command == "sources":
@@ -222,14 +227,17 @@ def execute(args):
             if reader:
                 return reviews(conn, args.as_of or clock.now().isoformat())
             if args.research_command == "collect":
-                return collect(conn, args.input.read_bytes().decode("utf-8"), clock)
+                return collect(conn, bounded(args.input).decode("utf-8"), clock)
             if args.research_command == "collect-series":
                 return refresh_events(conn, args.series, args.theme, clock)
+            if len(args.note.encode()) > 16384:
+                raise ValueError("review note too long")
             return decide(conn, args.id, args.outcome, args.note, clock)
     if args.research_command == "holding-review":
         from .holding_research import holding_research
         from .research_pools import read_json
-        doc = read_json(args.input.read_text(encoding="utf-8"))
+
+        doc = read_json(bounded(args.input))
         with closing(connect_readonly(args.db)) as conn:
             conn.execute("BEGIN")
             if args.research_db is None or args.research_db.resolve() == Path(args.db).resolve():
@@ -238,16 +246,24 @@ def execute(args):
                 research.execute("BEGIN")
                 return holding_research(conn, args.account, doc, research_conn=research)
     if args.research_command == "pool-import":
-        from .research_pools import import_status, preview, save
-        doc, receipt = preview(args.input.read_text(encoding="utf-8"))
+        from .research_pools import import_status, preview, save, review_mapping
+
+        doc, receipt = preview(bounded(args.input, 5 << 20))
         if args.confirm is None:
             with closing(connect_readonly(args.db)) as conn:
+                conn.execute("BEGIN")
                 status = import_status(conn, doc, receipt)
-            return {"status": "preview", "change": status, "receipt": receipt, "snapshot": doc}
-        if args.confirm != receipt:
-            raise ValueError("confirmation does not match preview")
+                bound, mappings = review_mapping(conn, doc, receipt, SystemClock().now())
+            return {
+                "status": "preview",
+                "change": status,
+                "receipt": receipt if status == "already_imported" else bound,
+                "content_receipt": receipt,
+                "snapshot": doc,
+                "mappings": mappings,
+            }
         with closing(connect(args.db)) as conn:
-            status = save(conn, doc, receipt, SystemClock().now())
+            status = save(conn, doc, receipt, SystemClock().now(), confirmation=args.confirm)
         return {"status": status, "receipt": receipt}
     if args.research_command == "pool-queue":
         from datetime import datetime
@@ -323,9 +339,11 @@ def execute(args):
         if args.research_command == "filing":
             from .app.commands.grid import register_filing
 
-            card = json.loads(args.card.read_text(encoding="utf-8"))
+            from .research_pools import read_json
+
+            card = read_json(bounded(args.card))
             return register_filing(
-                conn, SystemClock(), card, args.original.read_bytes(), args.revision, args.reviewed
+                conn, SystemClock(), card, bounded(args.original, 32 << 20), args.revision, args.reviewed
             )
         if args.research_command == "report":
             spec = INDUSTRIES[args.industry]

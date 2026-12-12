@@ -28,6 +28,8 @@ def timestamp(raw):
 
 
 def value(row, key):
+    if isinstance(row.get(key), str) and len(row[key]) > 64:
+        raise ValueError("unsupported precision")
     result = number(row.get(key), signed=True)
     if result and abs(result.adjusted()) > 30:
         raise ValueError(f"{key} outside supported magnitude")
@@ -53,7 +55,7 @@ def dcf(flows, rate, growth, bridge, shares):
 def historical_pe(row, current, period, cutoff):
     history = row.get("annual_pe", [])
     try:
-        if not isinstance(history, list):
+        if not isinstance(history, list) or len(history) > 100:
             raise ValueError("expected annual PE observations")
         years, sample = set(), []
         for item in history:
@@ -91,15 +93,23 @@ def compare(doc):
     rows = doc.get("companies")
     if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
         raise ValueError("companies must be a nonempty list of objects")
+    if len(rows) > 100:
+        raise ValueError("maximum 100 companies")
+    from time import monotonic
+
+    deadline = monotonic() + 3
     ids = Counter(security(r) for r in rows)
     result = []
     for row in rows:
+        if monotonic() > deadline:
+            raise ValueError("comparison time budget exceeded")
         exchange, code = security(row)
         output = dict(
             exchange=exchange,
             code=code,
             as_of=cutoff,
             fiscal_year_end=fiscal,
+            binding="draft / unbound",
             inputs=row,
             cases={},
             margin=None,

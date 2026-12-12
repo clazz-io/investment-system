@@ -50,3 +50,34 @@ git status --short --ignored
 不要强制添加忽略文件。Git 上传源码应使用本地 Git push；不要把整个项目文件夹
 打成 ZIP 上传到 GitHub 网页，因为 ZIP 可能绕过 `.gitignore` 包含本地账户数据。
 检查器不理解所有个人信息，人工审查仍然必要。
+
+## v7 完整恢复演练
+
+旧的单库 Backup API 命令仍可做 SQLite 快照。引用原件的研究库必须另有完整包。先在 [合成演练](cli.md#r1-本机演练) 后停写，保留脚本生成的 D 变量，使用从未存在的目标目录和文件。不要直接复制活动数据库。
+
+```sh
+for name in account research
+do
+  source_db="$D/$name.sqlite3"
+  bundle="$D/$name.bundle"
+  restored="$D/$name-restored.sqlite3"
+  ledger research migration-check --db "$source_db" || exit 1
+  python scripts/backup_db.py "$source_db" "$bundle" --bundle || exit 1
+  python scripts/backup_db.py "$bundle" "$restored" --restore || exit 1
+  ledger init --db "$restored" || exit 1
+  ledger validate --db "$restored" --json || exit 1
+  ledger research research-check --db "$restored" || exit 1
+done
+```
+
+- 新库与已有库使用同一个 schema 迁移序列。已有库先只读检查 schema、历史五表列和主键、行数及摘要、重复、触发器、外键、审计与完整性。未知结构停止，先查明差异。Web 只检查已有库，不执行升级。
+- 对 v6 副本执行相同流程。旧原件不在 `<DB>.originals/<sha256>` 时给 --bundle 追加 `--originals DIR`，用字节摘要匹配旧目录，不按文件名推定。程序的 `ledger init --db COPY --originals DIR` 也支持这一选项。v6 升级前在同级 backups 生成 pre-v7 的完整包及 SQLite 快照，导入匹配的原件。缺件或摘要不符时先核实原件，禁止跳过校验。若来自更早的 schema，先保留旧版配套资料和独立备份，本轮完整包演练覆盖 v6 与 v7。
+- 包含 snapshot.sqlite3、snapshot.sqlite3.originals 及最后写入的 manifest.json，校验数据库、原件、模型、规则、旧表、审计、研究引用与重算结果。旧 documents 按 raw_sha256、original_sha256 和 table_image_sha256 解析，未登记的附件、账户导入原件、私人配置和密钥另行保管。保留与模型匹配的代码版本。包和清单本身未加密或签名，需可信存储与独立保管摘要。
+- 双库分别停写、一并备份，暂停原件清理。恢复到新路径，比较源和恢复库的 store、runs、contexts，检查历史估值重算与保存复核摘要。按原账户核对快照、交易、资金和风险规则，禁止用局部研究数据代替对账。仅有 SQLite 文件时可能可以打开，但研究检查会报告缺件。
+- 换机或切换前保留原路径。失败时停用新实例，保留故障现场、原库和升级后新增记录，核对差异并确认恢复范围后再用对应程序与新路径恢复。不要用旧备份覆盖新账。真库迁移、回退和部署需要明确授权。
+
+### 更早的账本和混合研究库
+
+v1/v2 还没有审计链，migration-check 返回 audit=null 和 audit_status=not_introduced。v3 及以后缺少审计表为 missing，链损坏为 invalid。不得用空链替代损坏的历史。旧账本先用普通 Backup API 做只读快照，再从快照创建演练副本并只对副本执行 init，逐表比较原有业务字段及行。升级到 v7 后再用完整包验证恢复。新建的空审计链不能证明迁移前交易或输入已核验。
+
+若混合库报告 macro_missing_series，先对照升级前后的 analysis_series、analysis_observations 和版本化指标目录，分别记录缺定义与缺观测。仅补登记目录元数据不会补齐任何历史观测，不得生成占位观测或绕过校验。持仓数量比对和账户对账分开记录，后者需要同日可核验的现金、股票市值、负债及净资产。

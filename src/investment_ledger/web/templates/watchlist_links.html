@@ -5,6 +5,7 @@
   <div class="topic-summary">
     <a href="/research/watchlist/{{ slug }}{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">{{ topic.title }}</a>
     <span>{{ topic.companies|length }} 只 · 初筛未核验</span>
+    <span>Markdown 原稿 · {% for record in topic.imports %}已转入 {{ record.pool }} v{{ record.version }} {% else %}本版未转入{% endfor %}</span>
     <span>复核日 {{ topic.due }}{% if day is defined and day >= topic.due %} · 已到期{% endif %}</span>
   </div>
   {% endfor %}

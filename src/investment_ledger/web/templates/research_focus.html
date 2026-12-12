@@ -1,0 +1,23 @@
+{% from "cockpit_macros.html" import num %}
+{% set view=focus.portfolio %}{% set t=focus.as_of|urlencode %}
+<section class="card research-detail">
+<div class="research-header"><h2>持仓研究复核</h2><a href="/research/opportunities?as_of={{ t }}">研究机会 →</a></div>
+<form action="/" class="cockpit-tools">
+<label>账户 <select name="account">{% for a in focus.accounts %}<option {% if view and view.account_ref==a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+<label>历史截止 <input name="as_of" value="{{ focus.as_of }}"></label><button>切换</button><a href="/{% if view %}?account={{ view.account_ref|urlencode }}{% endif %}">最新</a></form>
+<p class="muted">页面时间采用上海时区，截止输入保留原始偏移量。监控覆盖不足，尚无法判断是否有重要变化。 <a href="/research/reviews?as_of={{ t }}">手工待办 {{ focus.pending|length }}</a></p>
+{% for change in focus.changes %}<p class="badge badge-warn">重大反例 · {{ change.data.headline }} · {{ change.data.reason }}</p>{% endfor %}
+{% if view %}
+<p><a href="/portfolio/{{ view.account_ref }}?as_of={{ t }}">账户 {{ view.account_ref }}</a> · 快照 {{ view.snapshot_date or '未知' }} · 净值 {{ num(view.nav) }} · 风险 {{ view.risk_status|cockpit_label }} · 估值覆盖 {{ view.coverage.valuation_covered }} / {{ num(view.coverage.known_positions) }}</p>
+<p>{{ view.limitations|map('cockpit_label')|join(' · ') }}　仅供研究，未进行组合替换比较。</p>
+{% for p in view.positions %}
+<div class="run"><b>{% if p.security_id %}<a href="/research/companies/{{ p.security_id }}?as_of={{ t }}">{{ p.symbol }}</a>{% else %}{{ p.symbol }} · 身份待核验{% endif %}</b>
+　数量 {{ p.quantity }} · 权重 {{ p.weight|display_number }} · {{ p.limitations|map('cockpit_label')|join(' · ') }}
+{% for v in p.applicable_theses %}<p>{{ '主逻辑' if v.ref==p.primary_thesis_ref else '相关逻辑' }}　{{ v.data.headline }} · {{ v.data.status|cockpit_label }} · {{ v.data.risks }}</p>{% endfor %}
+{% for r in p.valuations %}{{ r.data.analysis_level }} · <time title="{{ r.data.valuation_at }}">{{ r.data.valuation_at|local_instant }}</time> {{ '待复核' if r.valuation_review_required else '已审核' }}　{% endfor %}</div>
+{% else %}<p>{{ '已知空仓' if view.coverage.known_positions==0 and not view.limitations else '持仓未知' }}</p>{% endfor %}
+{% for r in focus.history|reverse %}<details><summary>已保存复核 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></summary>截止 <time title="{{ r.data.research_cutoff }}">{{ r.data.research_cutoff|local_instant }}</time> · {{ r.data.limitations|map('cockpit_label')|join(' · ') }}
+{% for p in r.data.positions %}<p>{{ p.symbol }} · 数量 {{ p.quantity }} · {{ p.limitations|map('cockpit_label')|join(' · ') }}</p>{% endfor %}<code>{{ r.ref.object_id }}</code></details>{% endfor %}
+{% else %}<p>未选定账户或缺少账本，组合风险未知。</p>{% endif %}
+</section>
+{% if focus.opportunities %}<section class="card"><h2>研究机会</h2>{% for c in focus.opportunities %}{% if c.security_id %}<p><a href="/research/companies/{{ c.security_id }}?as_of={{ t }}">{{ c.name }} · {{ c.code }}</a>　证券 PE {{ num(c.pe) }}　{{ c.limitations|map('cockpit_label')|join(' · ') }}</p>{% endif %}{% endfor %}</section>{% endif %}

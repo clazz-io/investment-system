@@ -64,6 +64,7 @@ def _parser() -> argparse.ArgumentParser:
 
     init = sub.add_parser("init")
     init.add_argument("--db", required=True)
+    init.add_argument("--originals", type=Path)
 
     trade_import = sub.add_parser("import")
     trade_import.add_argument("--db", required=True)
@@ -200,9 +201,12 @@ def _parser() -> argparse.ArgumentParser:
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8787)
     web.add_argument("--read-only", action="store_true")
+    web.add_argument("--research-db", type=Path)
+    web.add_argument("--disable-cockpit", action="store_true", help="disable R1 Web research projections")
+    web.add_argument("--remote-account", action="append", default=[])
+    web.add_argument("--tls-proxy-host")
     web.add_argument("--allow-remote", action="store_true")
-    web.add_argument("--demo-db", action="store_true",
-                     help="mark this console as synthetic (banner on every page)")
+    web.add_argument("--demo-db", action="store_true", help="isolated demo profile, no business rows")
     web.add_argument("--rotate-token", action="store_true")
 
     import_sectors = sub.add_parser("import-sectors")
@@ -633,13 +637,14 @@ def _execute(args: argparse.Namespace) -> None:
     if args.command == "init":
         conn = connect(args.db)
         try:
-            initialize(conn)
+            initialize(conn, originals=args.originals)
         finally:
             conn.close()
         print(f"initialized db={Path(args.db).expanduser().resolve()} schema_version={SCHEMA_VERSION}")
         return
 
     if args.command == "web":
+        from contextlib import closing
         from .web.app import create_app
         from .web.deps import DatabasePool
         from .web.security import TokenFile
@@ -649,9 +654,21 @@ def _execute(args: argparse.Namespace) -> None:
                 "binding a non-loopback host requires --allow-remote and a TLS reverse proxy"
             )
         db_path = Path(args.db).expanduser().resolve()
-        startup = DatabasePool(db_path).connect() if args.read_only else connect(db_path)
+        if args.allow_remote:
+            if (
+                args.host not in {"127.0.0.1", "::1"}
+                or not args.tls_proxy_host
+                or not args.remote_account
+                or args.demo_db
+            ):
+                raise ValueError("remote requires loopback, --tls-proxy-host and --remote-account")
+            args.read_only = True
+        if args.demo_db:
+            args.read_only = True
+        create_new = not args.read_only and not db_path.exists()
+        startup = connect(db_path) if create_new else DatabasePool(db_path).connect()
         try:
-            if not args.read_only:
+            if create_new:
                 initialize(startup)
             problems = validate_schema(startup)
             if problems:
@@ -660,7 +677,14 @@ def _execute(args: argparse.Namespace) -> None:
                 )
         finally:
             startup.close()
-        token_file = TokenFile(db_path.parent / "web-token")
+        prefix = "remote_restricted-" if args.allow_remote else "demo-" if args.demo_db else ""
+        if args.research_db:
+            if args.allow_remote or args.demo_db:
+                raise ValueError("research-db requires local profile")
+            with closing(DatabasePool(args.research_db).connect()) as research:
+                if validate_schema(research):
+                    raise ValueError("initialize the research database first")
+        token_file = TokenFile(db_path.parent / (prefix + "web-token"))
         bootstrap_token = token_file.rotate() if args.rotate_token else token_file.ensure()
         app = create_app(
             db_path=db_path,
@@ -668,16 +692,28 @@ def _execute(args: argparse.Namespace) -> None:
             port=args.port,
             read_only=args.read_only,
             allow_remote=args.allow_remote,
+            disable_cockpit=args.disable_cockpit,
             demo=args.demo_db,
+            research_db=args.research_db,
+            remote_accounts=tuple(args.remote_account),
+            remote_host=args.tls_proxy_host,
             bootstrap_token=bootstrap_token,
         )
         import uvicorn
 
         print(
             f"ledger web listening on http://{args.host}:{args.port} "
-            f"(bootstrap token file: {db_path.parent / 'web-token'})"
+            f"(bootstrap token file: {token_file.path})"
         )
-        uvicorn.run(app, host=args.host, port=args.port, workers=1, log_level="warning")
+        uvicorn.run(
+            app,
+            host=args.host,
+            port=args.port,
+            workers=1,
+            log_level="warning",
+            proxy_headers=args.allow_remote,
+            forwarded_allow_ips="127.0.0.1,::1",
+        )
         return
 
     if args.command == "research":
