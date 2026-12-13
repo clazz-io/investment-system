@@ -52,8 +52,9 @@ struct CockpitRoot: View {
             if ProcessInfo.processInfo.arguments.contains("-cockpitUITest") {
                 let sync = ProcessInfo.processInfo.arguments.contains("-syncUITest")
                 let ledger = ProcessInfo.processInfo.arguments.contains("-ledgerUITest")
-                let dir = URL.applicationSupportDirectory.appendingPathComponent(
-                    sync ? "SyncUITests" : (ledger ? "LedgerUITests" : "SyntheticUITests"))
+                let journey = ProcessInfo.processInfo.arguments.contains("-journeyUITest")
+                let folder = sync ? "SyncUITests" : (ledger ? "LedgerUITests" : "SyntheticUITests")
+                let dir = URL.applicationSupportDirectory.appendingPathComponent(journey ? "JourneyUITests" : folder)
                 _reader = StateObject(wrappedValue: Reader(store: Notebook(directory: dir)))
                 return
             }

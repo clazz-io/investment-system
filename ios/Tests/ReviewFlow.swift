@@ -2,6 +2,27 @@ import XCTest
 
 // Runs only against the bundled synthetic dataset and an isolated app-support folder.
 final class ReviewFlow: XCTestCase {
+    @MainActor func testJourney() throws {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-cockpitUITest", "-journeyUITest", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        app.launch()
+        let demo = app.buttons["journey.demo"].firstMatch
+        XCTAssertTrue(demo.waitForExistence(timeout: 10))
+        demo.tap()
+        let net = app.buttons["ledger.net"].firstMatch
+        XCTAssertTrue(net.waitForExistence(timeout: 12))
+        XCTAssertTrue(net.label.contains("104,061.76"))
+        XCTAssertTrue(app.buttons["overview.distribution"].waitForExistence(timeout: 8))
+        let image = XCTAttachment(screenshot: app.screenshot())
+        image.name = "Journey-Overview"
+        image.lifetime = .keepAlways
+        add(image)
+        app.buttons["amounts"].tap()
+        XCTAssertFalse(net.label.contains("104,061.76"))
+        app.terminate()
+    }
+
     @MainActor func testLedger() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -136,7 +157,10 @@ final class ReviewFlow: XCTestCase {
             app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "10 倍"))
                 .firstMatch.waitForExistence(timeout: 4))
         capture("05-H")
-        touch("valuation.old")
+        let history = app.buttons["valuation.old"].firstMatch
+        XCTAssertTrue(history.waitForExistence(timeout: 5))
+        XCTAssertTrue(history.isHittable, "Open the historical snapshot without scrolling past the scenarios")
+        history.tap()
         XCTAssertTrue(element("history.close").waitForExistence(timeout: 8))
         XCTAssertTrue(element("history.base.price").waitForExistence(timeout: 5))
         XCTAssertEqual(element("history.base.price").value as? String, "11 HKD")

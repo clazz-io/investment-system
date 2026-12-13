@@ -29,11 +29,19 @@ extension Color {
 
 struct Page<Content: View>: View {
     var feature = false
+    var eager = false
     @Environment(\.colorScheme) private var mode
     @ViewBuilder let content: Content
+    @ViewBuilder private var stack: some View {
+        if eager {
+            VStack(alignment: .leading, spacing: 16) { content }
+        } else {
+            LazyVStack(alignment: .leading, spacing: 16) { content }
+        }
+    }
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 16) { content }
+            stack
                 .foregroundStyle(Color.ink(mode))
                 .padding(.horizontal, 22).padding(.top, 12).padding(.bottom, 40)
                 .frame(maxWidth: 680).frame(maxWidth: .infinity)

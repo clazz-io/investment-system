@@ -115,6 +115,11 @@ struct CompanyDetail: View {
     @State private var selected: Int
     @State private var segment: Int
     @State private var composing = false
+    private struct HistorySelection: Identifiable {
+        let row: Position
+        var id: String { row.securityId ?? row.symbol }
+    }
+    @State private var history: HistorySelection?
     init(company: Issuer, selected: Position? = nil, section: Int = 0) {
         self.company = company
         _selected = State(initialValue: company.rows.firstIndex { $0.symbol == selected?.symbol } ?? 0)
@@ -122,7 +127,8 @@ struct CompanyDetail: View {
     }
     var body: some View {
         let row = company.rows[selected]
-        Page {
+        // Keep the valuation geometry stable across A/H switches and disclosure changes.
+        Page(eager: segment == 1) {
             VStack(alignment: .leading, spacing: 8) {
                 Text(company.name).font(.title.bold()).accessibilityAddTraits(.isHeader)
                 Text(company.rows.map { $0.shareLabel + " " + $0.symbol }.joined(separator: "    "))
@@ -144,7 +150,7 @@ struct CompanyDetail: View {
                 }
                 // Reset the valuation and its presentation when switching share classes.
                 VStack(alignment: .leading, spacing: 16) {
-                    ValuationView(row: row)
+                    ValuationView(row: row) { history = HistorySelection(row: row) }
                 }.id(row.securityId ?? row.symbol)
             default:
                 EvidenceView(company: company, selected: row)
@@ -170,6 +176,9 @@ struct CompanyDetail: View {
                 }.frame(maxWidth: 460).padding(.horizontal, 18).padding(.bottom, 10).aboveContent(mode)
             }
             .sheet(isPresented: $composing) { NoteEditor(company: company, selected: row) }
+            .sheet(item: $history) { selection in
+                HistoricalValuation(row: selection.row).privateSheet()
+            }
     }
 }
 
@@ -290,10 +299,19 @@ struct ObservationRow: View {
 
 struct ValuationView: View {
     let row: Position
-    @State private var showOld = false
+    let showHistory: () -> Void
     var body: some View {
         let unit = row.currency ?? "币种未知"
-        Text(row.shareLabel + "  ·  " + row.marketLabel + "  ·  " + unit).font(.headline)
+        HStack {
+            Text(row.shareLabel + "  ·  " + row.marketLabel + "  ·  " + unit).font(.headline)
+            if !row.scenarios.isEmpty && (row.needsNewValue || row.marginOnly) {
+                Spacer()
+                Button(action: showHistory) {
+                    Label(row.marginOnly ? "查看旧安全边际" : "查看旧估值", systemImage: "clock.arrow.circlepath")
+                        .font(.subheadline).frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("valuation.old")
+            }
+        }
         if !row.figures.isEmpty {
             Heading(title: "基础指标")
             RowGroup {
@@ -342,20 +360,6 @@ struct ValuationView: View {
                         }
                     }
                 }
-            }
-            if row.needsNewValue || row.marginOnly {
-                Button {
-                    showOld = true
-                } label: {
-                    HStack {
-                        Text(row.marginOnly ? "查看旧安全边际" : "查看旧估值")
-                        Spacer()
-                        Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
-                    }.frame(minHeight: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityIdentifier("valuation.old")
-                    .sheet(isPresented: $showOld) {
-                        HistoricalValuation(row: row).privateSheet()
-                    }
             }
             Anchor(context: row.scenarioContext, at: row.l2At)
             DisclosureGroup("估值依据与版本") {
