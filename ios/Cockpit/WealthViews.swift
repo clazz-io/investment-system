@@ -28,39 +28,16 @@ struct Today: View {
     @Environment(\.colorScheme) private var mode
     let desk: Desk
     var body: some View {
-        Page(feature: true) {
-            HStack(spacing: 10) {
-                Text("WealthOS").font(.system(.title, design: .rounded).bold()).accessibilityAddTraits(
-                    .isHeader)
-                Text(desk.name).font(.footnote).readingSecondary()
-                Spacer()
-                if desk.hasFinances || desk.investment?.data.includesBalances == true {
-                    Button {
-                        reader.perform { try reader.conceal(!desk.hidden) }
-                    } label: {
-                        Image(systemName: desk.hidden ? "eye.slash" : "eye").font(.body.weight(.medium))
-                            .frame(width: 44, height: 44).contentShape(Circle())
-                    }.buttonStyle(.plain).floatingGlass(Circle(), active: true)
-                        .accessibilityLabel(desk.hidden ? "显示金额" : "隐藏金额").accessibilityIdentifier("amounts")
-                }
-                Button {
-                    reader.presented = true
-                } label: {
-                    Image(systemName: "slider.horizontal.3").font(.body.weight(.medium)).frame(
-                        width: 44, height: 44
-                    ).contentShape(Circle())
-                }.buttonStyle(.plain).floatingGlass(Circle(), active: true)
-                    .accessibilityLabel("资料与账户").accessibilityIdentifier("today.account")
-            }
+        OverviewPage {
+            OverviewHeader(desk: desk)
             if let ledger = desk.ledger {
-                if reader.syncState == .current || reader.syncState == .checking { SyncIndicator() }
-                LedgerSummary(ledger: ledger)
+                Dashboard(desk: desk, ledger: ledger)
             }
             if let f = desk.finance {
                 NetWorth(f: f, hidden: desk.hidden)
                 VStack(alignment: .leading, spacing: 10) {
                     Button {
-                        reader.active = desk.tabs.firstIndex(of: .spending) ?? 0
+                        reader.active = desk.tabs.firstIndex(of: .finance) ?? 0
                     } label: {
                         SectionLink(
                             title: f.monthLabel + "收支",
@@ -79,7 +56,7 @@ struct Today: View {
             }
             if let reading = desk.investment {
                 Investing(reading: reading, standalone: !desk.hasFinances)
-            } else if reader.connection == nil {
+            } else if reader.connection == nil && desk.ledger == nil {
                 Button {
                     reader.presented = true
                 } label: {
@@ -117,10 +94,10 @@ private struct NetWorth: View {
                 if let change = f.netChange {
                     Text(f.monthLabel + "变动   " + Finance.yuan(change, hidden: hidden, sign: true))
                         .font(.subheadline.weight(.medium).monospacedDigit()).foregroundStyle(
-                            Color.accent(mode))
+                            Color.accent(.dark))
                 } else {
                     Text(f.net == nil ? "账单或证券余额待核对" : "缺少上月末净资产").font(.subheadline).foregroundStyle(
-                        Color.warning(mode))
+                        Color.warning(.dark))
                 }
                 let layout =
                     type.isAccessibilitySize
@@ -133,7 +110,9 @@ private struct NetWorth: View {
                 }.padding(.horizontal, 18).padding(.vertical, 14).floatingGlass(
                     RoundedRectangle(cornerRadius: 22, style: .continuous), active: true
                 ).padding(.top, 9)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8).contentShape(Rectangle())
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
+                .foregroundStyle(.white).background(Color.hero, in: RoundedRectangle(cornerRadius: 24))
+                .environment(\.colorScheme, .dark).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityIdentifier("to.assets")
     }
     private func total(_ label: String, _ amount: Int64?) -> some View {
@@ -213,7 +192,8 @@ private struct Investing: View {
         let items = model.decisions
         VStack(alignment: .leading, spacing: 10) {
             Button {
-                reader.active = reader.desk?.tabs.firstIndex(of: .review) ?? 0
+                reader.investmentSection = 2
+                reader.active = Destination.allCases.firstIndex(of: .investing) ?? 0
             } label: {
                 SectionLink(title: "投资复核", detail: items.isEmpty ? "查看记录" : "\(items.count) 家待复核")
             }.buttonStyle(.plain)
@@ -253,7 +233,8 @@ private struct Investing: View {
         if standalone {
             Divider()
             Button {
-                reader.active = reader.desk?.tabs.firstIndex(of: .positions) ?? 0
+                reader.investmentSection = 0
+                reader.active = Destination.allCases.firstIndex(of: .investing) ?? 0
             } label: {
                 SectionLink(title: "账户持仓", detail: model.coverage.known.map { "共 \($0) 只" } ?? "待确认")
             }.buttonStyle(.plain)

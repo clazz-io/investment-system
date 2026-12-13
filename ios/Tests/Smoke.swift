@@ -4,6 +4,13 @@ import SwiftUI
 @main
 struct ReaderTests {
     @MainActor static func main() async throws {
+        precondition(OverviewNumber.text(235000000, hidden: false, cents: true) == "¥2,350,000.00")
+        precondition(OverviewNumber.text(-1200000, hidden: false, signed: true) == "−12,000")
+        precondition(OverviewNumber.text(335000000, hidden: false, compact: true) == "335.00 万")
+        precondition(OverviewNumber.text(2300000, hidden: false, signed: true, compact: true) == "+2.30 万")
+        precondition(OverviewNumber.share(100, total: 400, hidden: false) == "25%")
+        precondition(OverviewNumber.share(100, total: 400, hidden: true) == "••")
+        precondition(OverviewNumber.text(nil, hidden: false) == "待核对")
         let args = CommandLine.arguments
         if args.count == 3 && args[1] == "--sync" {
             try await sync(URL(fileURLWithPath: args[2]))
@@ -180,7 +187,7 @@ struct ReaderTests {
         precondition(Finance.yuan(-1, hidden: false) == "−¥0.01" && Finance.yuan(1, hidden: true) == "••••")
         precondition(Finance.yuan(2_425_000, hidden: false) == "¥24,250")
         try restored.install([june, files[1]], mode: .retained)
-        precondition(restored.desk!.tabs == [.overview, .spending, .positions, .research, .review])
+        precondition(restored.desk!.tabs == [.overview, .finance, .investing, .plan, .ai])
         precondition(restored.desk!.hidden && !restored.current!.visibleBalances)
         precondition(restored.current!.data.nav == nil && restored.desk!.finance?.net == 2_425_000)
         precondition(restored.current!.data.snapshotDate != f.asOf)
@@ -228,16 +235,20 @@ struct ReaderTests {
         precondition(
             restored.desk!.finance?.net == nil && restored.current == nil
                 && restored.desk!.finance?.monthly == 371667)
-        precondition(restored.desk!.tabs == [.overview, .spending, .assets])
+        precondition(restored.desk!.tabs == [.overview, .finance, .investing, .plan, .ai])
         try restored.restore()
         precondition(
             restored.desk!.finance?.net == f.net && restored.current!.notes.count == 1
                 && !restored.desk!.hidden)
         try restored.install(legacy, mode: .temporary)
-        precondition(restored.desk?.finance == nil && restored.desk!.tabs.count == 4)
+        precondition(restored.desk?.finance == nil && restored.desk!.tabs.count == 5)
         try restored.install(june, mode: .retained)
         try restored.restore()
         precondition(restored.current == nil && restored.desk?.finance?.net == f.net)
+        let series = try WealthSnapshot.decode(Data(contentsOf: sample.deletingLastPathComponent().appendingPathComponent("Journey.json")))
+        precondition(series.demo && series.history.count == 14 && series.netFen?.value == 10406176)
+        precondition(series.investment?.accounts.count == 2 && series.manifest["canPost"] == "false")
+        print("Verified frozen multi-account demo, fourteen valuations and exact net")
         let ledgerURL = sample.deletingLastPathComponent().appendingPathComponent("Ledger.json")
         let ledgerData = try Data(contentsOf: ledgerURL)
         let ledger = try WealthLedger.decode(ledgerData)
@@ -283,11 +294,11 @@ struct ReaderTests {
         """)
         try restored.install(gap, mode: .temporary)
         precondition(restored.desk?.ledger?.amount(.net) == nil && restored.desk!.hidden)
-        precondition(restored.desk?.tabs == [.overview, .spending, .accounts, .journal])
+        precondition(restored.desk?.tabs == [.overview, .finance, .investing, .plan, .ai])
         try restored.install([ledgerData, files[1]], mode: .retained)
         try restored.restore()
         precondition(restored.desk!.hidden && !restored.current!.visibleBalances)
-        precondition(restored.desk!.tabs == [.overview, .spending, .positions, .research, .review])
+        precondition(restored.desk!.tabs == [.overview, .finance, .investing, .plan, .ai])
         precondition(restored.desk!.ledger?.amount(.net) == 1686000 && restored.current!.notes.count == 1)
         precondition(!restored.current!.notes[0].summary.contains("synthetic/card"))
         print("WealthOS M2 ledger, evidence, precision, masking and atomic import checks passed")
@@ -314,12 +325,47 @@ struct ReaderTests {
         let first = try await client.read(space: id, after: nil, wait: false)!
         precondition(first.ledger?.report.version == "22" && first.hidden)
         for (after, expected) in [(24, SyncError.rollback), (25, .mismatch), (26, .invalid),
-                                  (27, .oversized), (28, .rollback)] {
+                                  (27, .oversized), (28, .rollback), (29, .unavailable),
+                                  (33, .invalid), (34, .invalid), (35, .invalid)] {
             do {
                 _ = try await client.read(space: id, after: UInt64(after), wait: false)
                 preconditionFailure("invalid response accepted")
             } catch let error as SyncError { precondition(error == expected) }
         }
+        let beforeFX = try await client.read(space: id, after: 30, wait: false)!.wealth!
+        let afterFX = try await client.read(space: id, after: 31, wait: true)!.wealth!
+        precondition(beforeFX.ledger.report.version == afterFX.ledger.report.version)
+        precondition(beforeFX.netFen?.value == 1716000 && afterFX.netFen?.value == 1726000)
+        precondition(afterFX.investment?.accounts.first?.positions.first?.symbol == "00700")
+        precondition(afterFX.follows(beforeFX) && !beforeFX.follows(afterFX))
+        precondition(HouseholdPlan.cents("1.09") == "109" && HouseholdPlan.cents("3.005") == nil)
+        let plan = HouseholdPlan(month: "2026-01", budgetFen: "12000", goalFen: "2000000",
+                                 reservedFen: "65000", due: "2026-02-15", essentialFen: "360000", shockPct: "20")
+        let version = try await client.save(plan, space: id)
+        precondition(version == "33")
+        let answer = try await client.insight(space: id, version: "32", topic: "spending", useModel: false)
+        precondition(!answer.configured && answer.evidence == ["book"])
+        do {
+            _ = try await client.insight(space: id, version: "33", topic: "spending", useModel: false)
+            preconditionFailure("stale AI evidence accepted")
+        } catch SyncError.mismatch {}
+        let book = first.ledger!
+        let commandID = UUID()
+        let expense = try JournalCommand.journal(id: commandID, day: "2026-01-13", label: "早餐",
+                                                 amount: "1250", from: book.account("bank")!, to: book.account("dining")!)
+        let created = try await client.post(expense, space: id)
+        let replay = try await client.post(expense, space: id)
+        precondition(created.created && !replay.created && replay.id == created.id)
+        do {
+            let conflict = try JournalCommand.journal(id: commandID, day: "2026-01-13", label: "另一笔",
+                                                      amount: "1250", from: book.account("bank")!, to: book.account("dining")!)
+            _ = try await client.post(conflict, space: id)
+            preconditionFailure("changed command was replayed")
+        } catch SyncError.conflict {}
+        let balance = try JournalCommand.opening(id: UUID(), account: book.account("card")!, day: "2026-01-01",
+                                                amount: "305", reason: "合成对账", version: "22")
+        let balanceReceipt = try await client.post(balance, space: id)
+        precondition(balanceReceipt.created)
         let unchanged = try await client.read(space: id, after: 23, wait: false)
         precondition(unchanged == nil)
         let reader = Reader(store: Notebook(directory: file.deletingLastPathComponent()))
@@ -357,6 +403,6 @@ struct ReaderTests {
             try await Task.sleep(nanoseconds: 25_000_000)
         }
         precondition(reader.connection == nil && reader.problem == SyncError.unauthorized.message)
-        print("Live ledger: origin, redirects, scope, version, retry, foreground, cancellation and revocation passed")
+        print("Wealth sync: ledger, FX-only revision, plan, AI scope, journal replay, retry, cancellation and revocation passed")
     }
 }

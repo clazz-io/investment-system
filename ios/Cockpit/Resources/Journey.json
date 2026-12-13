@@ -1,0 +1,981 @@
+{
+  "allocation": {
+    "cn": "5009000",
+    "hk": "1590400",
+    "other": "1983256",
+    "us": "1879200"
+  },
+  "assetsFen": "10461856",
+  "attribution": {
+    "changeFen": "1598143",
+    "cnFen": "884000",
+    "fxFen": "-29390",
+    "hkFen": "-49640",
+    "month": "2026-01",
+    "otherFen": "0",
+    "profitFen": "991533",
+    "surplusFen": "636000",
+    "usFen": "157173"
+  },
+  "bookCoveredFen": "200000",
+  "contract": "wealthos.wealth.v1",
+  "coverage": [
+    {
+      "asset": "brokerage",
+      "debt": null,
+      "id": "broker",
+      "transit": false
+    },
+    {
+      "asset": "extra",
+      "debt": null,
+      "id": "second",
+      "transit": false
+    }
+  ],
+  "debtFen": "55680",
+  "demo": true,
+  "gaps": [],
+  "history": [
+    {
+      "asOf": "2025-12-31T15:00:00Z",
+      "cnFen": null,
+      "flowFen": null,
+      "fxEffectFen": null,
+      "hkFen": null,
+      "investment": "1",
+      "investmentFen": "7758033",
+      "ledger": "12",
+      "month": "2025-12-01",
+      "netFen": "8808033",
+      "surplusFen": "0",
+      "usFen": null,
+      "version": "14"
+    },
+    {
+      "asOf": "2026-01-01T15:00:00Z",
+      "cnFen": "0",
+      "flowFen": "0",
+      "fxEffectFen": "0",
+      "hkFen": "0",
+      "investment": "2",
+      "investmentFen": "7793082",
+      "ledger": "12",
+      "month": "2025-12-01",
+      "netFen": "8843082",
+      "surplusFen": "0",
+      "usFen": "35049",
+      "version": "15"
+    },
+    {
+      "asOf": "2026-01-02T15:00:00Z",
+      "cnFen": "0",
+      "flowFen": "0",
+      "fxEffectFen": "8354",
+      "hkFen": "-27240",
+      "investment": "3",
+      "investmentFen": "7774196",
+      "ledger": "13",
+      "month": "2026-01-01",
+      "netFen": "9624196",
+      "surplusFen": "800000",
+      "usFen": "0",
+      "version": "17"
+    },
+    {
+      "asOf": "2026-01-03T15:00:00Z",
+      "cnFen": "0",
+      "flowFen": "0",
+      "fxEffectFen": "0",
+      "hkFen": "0",
+      "investment": "4",
+      "investmentFen": "7763665",
+      "ledger": "14",
+      "month": "2026-01-01",
+      "netFen": "9513665",
+      "surplusFen": "700000",
+      "usFen": "-10531",
+      "version": "19"
+    },
+    {
+      "asOf": "2026-01-04T15:00:00Z",
+      "cnFen": "0",
+      "flowFen": "0",
+      "fxEffectFen": "0",
+      "hkFen": "0",
+      "investment": "5",
+      "investmentFen": "7763665",
+      "ledger": "15",
+      "month": "2026-01-01",
+      "netFen": "9533665",
+      "surplusFen": "720000",
+      "usFen": "0",
+      "version": "21"
+    },
+    {
+      "asOf": "2026-01-05T15:00:00Z",
+      "cnFen": "183500",
+      "flowFen": "0",
+      "fxEffectFen": "-10315",
+      "hkFen": "63280",
+      "investment": "6",
+      "investmentFen": "8000130",
+      "ledger": "16",
+      "month": "2026-01-01",
+      "netFen": "9770130",
+      "surplusFen": "720000",
+      "usFen": "0",
+      "version": "23"
+    },
+    {
+      "asOf": "2026-01-06T15:00:00Z",
+      "cnFen": "-146000",
+      "flowFen": "200000",
+      "fxEffectFen": "2840",
+      "hkFen": "-45350",
+      "investment": "7",
+      "investmentFen": "8025616",
+      "ledger": "17",
+      "month": "2026-01-01",
+      "netFen": "9795616",
+      "surplusFen": "720000",
+      "usFen": "13996",
+      "version": "25"
+    },
+    {
+      "asOf": "2026-01-07T15:00:00Z",
+      "cnFen": "266000",
+      "flowFen": "0",
+      "fxEffectFen": "-30",
+      "hkFen": "27180",
+      "investment": "8",
+      "investmentFen": "8371303",
+      "ledger": "18",
+      "month": "2026-01-01",
+      "netFen": "9941303",
+      "surplusFen": "720000",
+      "usFen": "52537",
+      "version": "27"
+    },
+    {
+      "asOf": "2026-01-08T15:00:00Z",
+      "cnFen": "180500",
+      "flowFen": "0",
+      "fxEffectFen": "-11416",
+      "hkFen": "9030",
+      "investment": "9",
+      "investmentFen": "8533706",
+      "ledger": "19",
+      "month": "2026-01-01",
+      "netFen": "10093706",
+      "surplusFen": "710000",
+      "usFen": "-15711",
+      "version": "29"
+    },
+    {
+      "asOf": "2026-01-09T15:00:00Z",
+      "cnFen": "-90500",
+      "flowFen": "0",
+      "fxEffectFen": "-9033",
+      "hkFen": "-72000",
+      "investment": "10",
+      "investmentFen": "8410964",
+      "ledger": "20",
+      "month": "2026-01-01",
+      "netFen": "9962964",
+      "surplusFen": "702000",
+      "usFen": "48791",
+      "version": "31"
+    },
+    {
+      "asOf": "2026-01-10T15:00:00Z",
+      "cnFen": "0",
+      "flowFen": "0",
+      "fxEffectFen": "0",
+      "hkFen": "0",
+      "investment": "11",
+      "investmentFen": "8398766",
+      "ledger": "21",
+      "month": "2026-01-01",
+      "netFen": "9944766",
+      "surplusFen": "696000",
+      "usFen": "-12198",
+      "version": "33"
+    },
+    {
+      "asOf": "2026-01-11T15:00:00Z",
+      "cnFen": "0",
+      "flowFen": "0",
+      "fxEffectFen": "0",
+      "hkFen": "0",
+      "investment": "12",
+      "investmentFen": "8398766",
+      "ledger": "22",
+      "month": "2026-01-01",
+      "netFen": "9904766",
+      "surplusFen": "656000",
+      "usFen": "0",
+      "version": "35"
+    },
+    {
+      "asOf": "2026-01-12T15:00:00Z",
+      "cnFen": "258000",
+      "flowFen": "0",
+      "fxEffectFen": "-7603",
+      "hkFen": "-26940",
+      "investment": "13",
+      "investmentFen": "8622223",
+      "ledger": "23",
+      "month": "2026-01-01",
+      "netFen": "10108223",
+      "surplusFen": "636000",
+      "usFen": "0",
+      "version": "37"
+    },
+    {
+      "asOf": "2026-01-13T15:00:00Z",
+      "cnFen": "232500",
+      "flowFen": "0",
+      "fxEffectFen": "-2187",
+      "hkFen": "22400",
+      "investment": "14",
+      "investmentFen": "8920176",
+      "ledger": "23",
+      "month": "2026-01-01",
+      "netFen": "10406176",
+      "surplusFen": "636000",
+      "usFen": "45240",
+      "version": "38"
+    }
+  ],
+  "investment": {
+    "accounts": [
+      {
+        "activities": [],
+        "assetsFen": "6961048",
+        "cash": [
+          {
+            "cashFen": "350000",
+            "cashMinor": "350000",
+            "currency": "CNY",
+            "debtFen": "0",
+            "debtMinor": "0",
+            "evidence": "synthetic-statement-2026-01-13",
+            "financing": "separate",
+            "rawCashMinor": "350000",
+            "rawDebtMinor": "0"
+          },
+          {
+            "cashFen": "11648",
+            "cashMinor": "13000",
+            "currency": "HKD",
+            "debtFen": "0",
+            "debtMinor": "0",
+            "evidence": "synthetic-statement-2026-01-13",
+            "financing": "separate",
+            "rawCashMinor": "13000",
+            "rawDebtMinor": "0"
+          }
+        ],
+        "debtFen": "0",
+        "flowFen": "0",
+        "fxEffectFen": "-3526",
+        "gaps": [],
+        "id": "broker",
+        "marketPnlFen": {
+          "cn": "232500",
+          "hk": "22400",
+          "us": "0"
+        },
+        "name": "合成沪港账户",
+        "native": [
+          {
+            "cashMinor": "350000",
+            "currency": "CNY",
+            "debtMinor": "0",
+            "marketMinor": "5009000",
+            "netMinor": "5359000"
+          },
+          {
+            "cashMinor": "13000",
+            "currency": "HKD",
+            "debtMinor": "0",
+            "marketMinor": "1775000",
+            "netMinor": "1788000"
+          }
+        ],
+        "netFen": "6961048",
+        "positions": [
+          {
+            "adrRatio": null,
+            "costMinor": "3480000",
+            "currency": "CNY",
+            "evidence": "synthetic-statement-2026-01-13",
+            "exchange": "SSE",
+            "issuerId": "issuer-600001",
+            "marketFen": "4250000",
+            "marketMinor": "4250000",
+            "name": "合成制造",
+            "price": "42.5",
+            "quantity": "1000",
+            "rawSymbol": "600001",
+            "review": "待关联已核验研究",
+            "securityId": "SSE:600001",
+            "shareClass": "A",
+            "symbol": "600001",
+            "valuation": "尚无核准估值",
+            "valuedAt": "2026-01-13T07:00:00Z"
+          },
+          {
+            "adrRatio": null,
+            "costMinor": "645000",
+            "currency": "CNY",
+            "evidence": "synthetic-statement-2026-01-13",
+            "exchange": "SSE",
+            "issuerId": "issuer-510300",
+            "marketFen": "759000",
+            "marketMinor": "759000",
+            "name": "合成宽基 ETF",
+            "price": "5.06",
+            "quantity": "1500",
+            "rawSymbol": "510300",
+            "review": "待关联已核验研究",
+            "securityId": "SSE:510300",
+            "shareClass": "ETF",
+            "symbol": "510300",
+            "valuation": "A/H 股普通企业模型不适用于此类证券",
+            "valuedAt": "2026-01-13T07:00:00Z"
+          },
+          {
+            "adrRatio": null,
+            "costMinor": "1830000",
+            "currency": "HKD",
+            "evidence": "synthetic-statement-2026-01-13",
+            "exchange": "HKEX",
+            "issuerId": "issuer-00700.HK",
+            "marketFen": "1590400",
+            "marketMinor": "1775000",
+            "name": "合成港股科技",
+            "price": "177.5",
+            "quantity": "100",
+            "rawSymbol": "00700.HK",
+            "review": "待关联已核验研究",
+            "securityId": "HKEX:00700",
+            "shareClass": "ORDINARY",
+            "symbol": "00700",
+            "valuation": "A/H 股普通企业模型不适用于此类证券",
+            "valuedAt": "2026-01-13T08:00:00Z"
+          }
+        ],
+        "reportedNetFen": "6961048"
+      },
+      {
+        "activities": [],
+        "assetsFen": "2014808",
+        "cash": [
+          {
+            "cashFen": "85608",
+            "cashMinor": "12300",
+            "currency": "USD",
+            "debtFen": "55680",
+            "debtMinor": "8000",
+            "evidence": "synthetic-statement-2026-01-13",
+            "financing": "separate",
+            "rawCashMinor": "12300",
+            "rawDebtMinor": "8000"
+          },
+          {
+            "cashFen": "50000",
+            "cashMinor": "50000",
+            "currency": "CNY",
+            "debtFen": "0",
+            "debtMinor": "0",
+            "evidence": "synthetic-statement-2026-01-13",
+            "financing": "separate",
+            "rawCashMinor": "50000",
+            "rawDebtMinor": "0"
+          }
+        ],
+        "debtFen": "55680",
+        "flowFen": "0",
+        "fxEffectFen": "1339",
+        "gaps": [],
+        "id": "second",
+        "marketPnlFen": {
+          "cn": "0",
+          "hk": "0",
+          "us": "45240"
+        },
+        "name": "合成海外账户",
+        "native": [
+          {
+            "cashMinor": "50000",
+            "currency": "CNY",
+            "debtMinor": "0",
+            "marketMinor": "0",
+            "netMinor": "50000"
+          },
+          {
+            "cashMinor": "12300",
+            "currency": "USD",
+            "debtMinor": "8000",
+            "marketMinor": "270000",
+            "netMinor": "274300"
+          }
+        ],
+        "netFen": "1959128",
+        "positions": [
+          {
+            "adrRatio": null,
+            "costMinor": "152500",
+            "currency": "USD",
+            "evidence": "synthetic-statement-2026-01-13",
+            "exchange": "NYSEARCA",
+            "issuerId": "issuer-SPY",
+            "marketFen": "1191900",
+            "marketMinor": "171250",
+            "name": "合成美股 ETF",
+            "price": "137",
+            "quantity": "12.5",
+            "rawSymbol": "SPY",
+            "review": "待关联已核验研究",
+            "securityId": "NYSEARCA:SPY",
+            "shareClass": "ETF",
+            "symbol": "SPY",
+            "valuation": "A/H 股普通企业模型不适用于此类证券",
+            "valuedAt": "2026-01-12T21:00:00Z"
+          },
+          {
+            "adrRatio": null,
+            "costMinor": "95000",
+            "currency": "USD",
+            "evidence": "synthetic-statement-2026-01-13",
+            "exchange": "NYSE",
+            "issuerId": "issuer-BRK.B",
+            "marketFen": "687300",
+            "marketMinor": "98750",
+            "name": "合成美股普通股",
+            "price": "395",
+            "quantity": "2.5",
+            "rawSymbol": "BRK.B",
+            "review": "待关联已核验研究",
+            "securityId": "NYSE:BRK.B",
+            "shareClass": "ORDINARY",
+            "symbol": "BRK.B",
+            "valuation": "A/H 股普通企业模型不适用于此类证券",
+            "valuedAt": "2026-01-12T21:00:00Z"
+          }
+        ],
+        "reportedNetFen": "1959128"
+      }
+    ],
+    "asOf": "2026-01-13T15:00:00Z",
+    "calendarDigest": "e316869bbe77ccd23b0d54e80d4498cebc3985eaed5aebae284d3676c87588d9",
+    "completeness": "components",
+    "contract": "wealthos.investment.v2",
+    "demo": true,
+    "evidence": "synthetic-journey-2026-01-13",
+    "freshness": "as-of",
+    "fx": [
+      {
+        "at": "2026-01-13T15:00:00Z",
+        "from": "USD",
+        "rate": "6.96",
+        "source": "synthetic-fx",
+        "to": "CNY",
+        "version": "14"
+      },
+      {
+        "at": "2026-01-13T15:00:00Z",
+        "from": "HKD",
+        "rate": "0.896",
+        "source": "synthetic-fx",
+        "to": "CNY",
+        "version": "14"
+      }
+    ],
+    "fxVersion": "14",
+    "gaps": [],
+    "knownAt": "2026-01-13T15:05:00Z",
+    "producer": "fixture",
+    "reportingCurrency": "CNY",
+    "researchVersion": "0",
+    "revision": "14",
+    "scope": "family",
+    "snapshotId": "journey-2026-01-13",
+    "sourceDigest": "9e655543ba8d94b54d1278ec7bef9d4de78f540b2baca3f53e4ed4b650097e23",
+    "statementDate": "2026-01-13",
+    "status": "verified"
+  },
+  "ledger": {
+    "contract": "wealthos.ledger.v1",
+    "events": [
+      {
+        "bookedOn": "2026-01-12",
+        "id": "00000000-0000-4000-8000-000000000191",
+        "kind": "JOURNAL",
+        "label": "钱包采买",
+        "metrics": {
+          "consumption": "20000",
+          "liquid_assets": "-20000",
+          "liquid_change_excluding_opening": "-20000",
+          "net_worth": "-20000",
+          "surplus": "-20000"
+        },
+        "postings": [
+          {
+            "accountId": "groceries",
+            "amountFen": "20000"
+          },
+          {
+            "accountId": "wallet",
+            "amountFen": "-20000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/wallet-groceries"
+      },
+      {
+        "bookedOn": "2026-01-11",
+        "id": "00000000-0000-4000-8000-000000000192",
+        "kind": "JOURNAL",
+        "label": "银行采买",
+        "metrics": {
+          "consumption": "40000",
+          "liquid_assets": "-40000",
+          "liquid_change_excluding_opening": "-40000",
+          "net_worth": "-40000",
+          "surplus": "-40000"
+        },
+        "postings": [
+          {
+            "accountId": "groceries",
+            "amountFen": "40000"
+          },
+          {
+            "accountId": "bank",
+            "amountFen": "-40000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/bank-groceries"
+      },
+      {
+        "bookedOn": "2026-01-10",
+        "id": "00000000-0000-4000-8000-000000000193",
+        "kind": "JOURNAL",
+        "label": "交通出行",
+        "metrics": {
+          "consumption": "6000",
+          "liquid_assets": "-6000",
+          "liquid_change_excluding_opening": "-6000",
+          "net_worth": "-6000",
+          "surplus": "-6000"
+        },
+        "postings": [
+          {
+            "accountId": "travel",
+            "amountFen": "6000"
+          },
+          {
+            "accountId": "bank",
+            "amountFen": "-6000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/train-trip"
+      },
+      {
+        "bookedOn": "2026-01-09",
+        "id": "00000000-0000-4000-8000-000000000194",
+        "kind": "JOURNAL",
+        "label": "钱包餐饮",
+        "metrics": {
+          "consumption": "8000",
+          "liquid_assets": "-8000",
+          "liquid_change_excluding_opening": "-8000",
+          "net_worth": "-8000",
+          "surplus": "-8000"
+        },
+        "postings": [
+          {
+            "accountId": "dining",
+            "amountFen": "8000"
+          },
+          {
+            "accountId": "wallet",
+            "amountFen": "-8000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/wallet-meal"
+      },
+      {
+        "bookedOn": "2026-01-08",
+        "id": "00000000-0000-4000-8000-000000000195",
+        "kind": "JOURNAL",
+        "label": "融资利息",
+        "metrics": {
+          "financial_fees": "10000",
+          "liquid_assets": "-10000",
+          "liquid_change_excluding_opening": "-10000",
+          "net_worth": "-10000",
+          "surplus": "-10000"
+        },
+        "postings": [
+          {
+            "accountId": "interest",
+            "amountFen": "10000"
+          },
+          {
+            "accountId": "bank",
+            "amountFen": "-10000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/interest-paid"
+      },
+      {
+        "bookedOn": "2026-01-07",
+        "id": "00000000-0000-4000-8000-000000000196",
+        "kind": "JOURNAL",
+        "label": "转入证券账户",
+        "metrics": {
+          "investment_assets": "200000",
+          "liquid_assets": "-200000",
+          "liquid_change_excluding_opening": "-200000"
+        },
+        "postings": [
+          {
+            "accountId": "brokerage",
+            "amountFen": "200000"
+          },
+          {
+            "accountId": "bank",
+            "amountFen": "-200000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/brokerage-funding"
+      },
+      {
+        "bookedOn": "2026-01-06",
+        "id": "00000000-0000-4000-8000-000000000197",
+        "kind": "JOURNAL",
+        "label": "银行转入钱包",
+        "metrics": {},
+        "postings": [
+          {
+            "accountId": "wallet",
+            "amountFen": "100000"
+          },
+          {
+            "accountId": "bank",
+            "amountFen": "-100000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/wallet-transfer"
+      },
+      {
+        "bookedOn": "2026-01-05",
+        "id": "00000000-0000-4000-8000-000000000198",
+        "kind": "JOURNAL",
+        "label": "信用卡还款",
+        "metrics": {
+          "liabilities": "-80000",
+          "liquid_assets": "-80000",
+          "liquid_change_excluding_opening": "-80000"
+        },
+        "postings": [
+          {
+            "accountId": "card",
+            "amountFen": "80000"
+          },
+          {
+            "accountId": "bank",
+            "amountFen": "-80000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/card-repayment"
+      },
+      {
+        "bookedOn": "2026-01-04",
+        "id": "00000000-0000-4000-8000-000000000199",
+        "kind": "JOURNAL",
+        "label": "信用卡退款",
+        "metrics": {
+          "consumption": "-20000",
+          "credit_consumption": "-20000",
+          "liabilities": "-20000",
+          "net_worth": "20000",
+          "surplus": "20000"
+        },
+        "postings": [
+          {
+            "accountId": "card",
+            "amountFen": "20000"
+          },
+          {
+            "accountId": "groceries",
+            "amountFen": "-20000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/card-refund"
+      },
+      {
+        "bookedOn": "2026-01-03",
+        "id": "00000000-0000-4000-8000-00000000019a",
+        "kind": "JOURNAL",
+        "label": "信用卡消费",
+        "metrics": {
+          "consumption": "100000",
+          "credit_consumption": "100000",
+          "liabilities": "100000",
+          "net_worth": "-100000",
+          "surplus": "-100000"
+        },
+        "postings": [
+          {
+            "accountId": "groceries",
+            "amountFen": "100000"
+          },
+          {
+            "accountId": "card",
+            "amountFen": "-100000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/card-purchase"
+      },
+      {
+        "bookedOn": "2026-01-02",
+        "id": "00000000-0000-4000-8000-00000000019b",
+        "kind": "JOURNAL",
+        "label": "工资到账",
+        "metrics": {
+          "income": "800000",
+          "liquid_assets": "800000",
+          "liquid_change_excluding_opening": "800000",
+          "net_worth": "800000",
+          "surplus": "800000"
+        },
+        "postings": [
+          {
+            "accountId": "bank",
+            "amountFen": "800000"
+          },
+          {
+            "accountId": "salary",
+            "amountFen": "-800000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/salary"
+      },
+      {
+        "bookedOn": "2025-12-31",
+        "id": "00000000-0000-4000-8000-00000000019c",
+        "kind": "OPENING",
+        "label": "期初余额",
+        "metrics": {
+          "liquid_assets": "1050000",
+          "net_worth": "1050000"
+        },
+        "postings": [
+          {
+            "accountId": "bank",
+            "amountFen": "1000000"
+          },
+          {
+            "accountId": "wallet",
+            "amountFen": "50000"
+          },
+          {
+            "accountId": "opening",
+            "amountFen": "-1050000"
+          }
+        ],
+        "reversedBy": null,
+        "reversesId": null,
+        "sourceRef": "synthetic/opening-balance"
+      }
+    ],
+    "report": {
+      "accounts": [
+        {
+          "accountClass": "ASSET",
+          "group": "LIQUID",
+          "id": "bank",
+          "name": "银行存款",
+          "openingKnown": true,
+          "signedFen": "1364000"
+        },
+        {
+          "accountClass": "ASSET",
+          "group": "INVESTMENT",
+          "id": "brokerage",
+          "name": "证券资金",
+          "openingKnown": true,
+          "signedFen": "200000"
+        },
+        {
+          "accountClass": "LIABILITY",
+          "group": "CREDIT_CARD",
+          "id": "card",
+          "name": "信用卡",
+          "openingKnown": true,
+          "signedFen": "0"
+        },
+        {
+          "accountClass": "EXPENSE",
+          "group": "CONSUMPTION",
+          "id": "dining",
+          "name": "餐饮",
+          "openingKnown": true,
+          "signedFen": "8000"
+        },
+        {
+          "accountClass": "ASSET",
+          "group": "INVESTMENT",
+          "id": "extra",
+          "name": "第二券商",
+          "openingKnown": true,
+          "signedFen": "0"
+        },
+        {
+          "accountClass": "EXPENSE",
+          "group": "CONSUMPTION",
+          "id": "groceries",
+          "name": "日常采买",
+          "openingKnown": true,
+          "signedFen": "140000"
+        },
+        {
+          "accountClass": "EXPENSE",
+          "group": "FINANCE_FEE",
+          "id": "interest",
+          "name": "融资利息",
+          "openingKnown": true,
+          "signedFen": "10000"
+        },
+        {
+          "accountClass": "EQUITY",
+          "group": "CAPITAL",
+          "id": "opening",
+          "name": "期初权益",
+          "openingKnown": true,
+          "signedFen": "-1050000"
+        },
+        {
+          "accountClass": "INCOME",
+          "group": "REVENUE",
+          "id": "salary",
+          "name": "工资收入",
+          "openingKnown": true,
+          "signedFen": "-800000"
+        },
+        {
+          "accountClass": "EXPENSE",
+          "group": "CONSUMPTION",
+          "id": "travel",
+          "name": "交通",
+          "openingKnown": true,
+          "signedFen": "6000"
+        },
+        {
+          "accountClass": "ASSET",
+          "group": "LIQUID",
+          "id": "wallet",
+          "name": "钱包余额",
+          "openingKnown": true,
+          "signedFen": "122000"
+        }
+      ],
+      "from": "2026-01-01",
+      "metrics": [
+        {
+          "amountFen": "1686000",
+          "gaps": [],
+          "metric": "net_worth"
+        },
+        {
+          "amountFen": "1486000",
+          "gaps": [],
+          "metric": "liquid_assets"
+        },
+        {
+          "amountFen": "154000",
+          "gaps": [],
+          "metric": "consumption"
+        },
+        {
+          "amountFen": "80000",
+          "gaps": [],
+          "metric": "credit_consumption"
+        },
+        {
+          "amountFen": "800000",
+          "gaps": [],
+          "metric": "income"
+        },
+        {
+          "amountFen": "10000",
+          "gaps": [],
+          "metric": "financial_fees"
+        },
+        {
+          "amountFen": "436000",
+          "gaps": [],
+          "metric": "liquid_change_excluding_opening"
+        },
+        {
+          "amountFen": "200000",
+          "gaps": [],
+          "metric": "investment_assets"
+        },
+        {
+          "amountFen": "0",
+          "gaps": [],
+          "metric": "liabilities"
+        },
+        {
+          "amountFen": "636000",
+          "gaps": [],
+          "metric": "surplus"
+        }
+      ],
+      "to": "2026-01-31",
+      "version": "23"
+    },
+    "space": {
+      "id": "00000000-0000-4000-8000-000000000190",
+      "kind": "PERSONAL",
+      "name": "我的合成空间"
+    }
+  },
+  "manifest": {
+    "canPost": "false",
+    "fx": "14",
+    "investment": "14",
+    "ledger": "23",
+    "research": "0",
+    "snapshot": "journey-2026-01-13"
+  },
+  "netFen": "10406176",
+  "plan": null,
+  "version": "38"
+}

@@ -33,6 +33,8 @@ if [[ "$(xcode-select -p)" == */CommandLineTools && -d "$(dirname "$sdk")/MacOSX
 fi
 compile=(swiftc -sdk "${MACOS_SDK:-$sdk}" -target "$(uname -m)-apple-macos14.0" -swift-version 5)
 "${compile[@]}" -D COCKPIT_TESTS ios/Cockpit/*.swift ios/Tests/Smoke.swift -o "$tmp/reader"
+# The real-service writer requires an explicitly provisioned empty synthetic space.
+"${compile[@]}" -D COCKPIT_TESTS -typecheck ios/Cockpit/*.swift ios/Tests/LiveCommands.swift
 python scripts/cockpit_demo.py --out "$tmp/demo" > "$tmp/synthetic.json"
 exporter=(ledger research mobile-export --db "$tmp/demo/account.sqlite3" --research-db "$tmp/demo/research.sqlite3")
 "${exporter[@]}" --account fixture --output "$tmp/default.mobile.json"
@@ -59,6 +61,7 @@ if xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
     fi
     simulator_app="$tmp/derived/Build/Products/Debug-iphonesimulator/Cockpit.app"
     cmp "$sample" "$simulator_app/Sample.json"
+    cmp ios/Cockpit/Resources/Journey.json "$simulator_app/Journey.json"
     cmp ios/Cockpit/Resources/Ledger.json "$simulator_app/Ledger.json"
     cmp ios/Cockpit/Resources/June.json "$simulator_app/June.json"
     echo "iOS Simulator build and bundled synthetic sample verified"
@@ -96,7 +99,7 @@ if [[ "${1:-}" == --preview ]]; then
     app="$tmp/Cockpit.app"
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" ios/build
     "${compile[@]}" -parse-as-library ios/Cockpit/*.swift -o "$app/Contents/MacOS/Cockpit"
-    cp "$sample" ios/Cockpit/Resources/{June,Ledger}.json "$app/Contents/Resources/"
+    cp "$sample" ios/Cockpit/Resources/{June,Ledger,Journey}.json "$app/Contents/Resources/"
     cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -104,7 +107,7 @@ if [[ "${1:-}" == --preview ]]; then
 <key>CFBundleIdentifier</key><string>io.clazz.InvestmentCockpit.preview</string>
 <key>CFBundleName</key><string>WealthOS 预览</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleVersion</key><string>5</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

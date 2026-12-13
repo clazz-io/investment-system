@@ -10,6 +10,11 @@
 		0370FCDA5880DA73A762C94C /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A01DA3CEF53A5153B73CCF15 /* Foundation.framework */; };
 		12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D8C37D630713AFA363CE9FE /* Finance.swift */; };
 		3AFF65E0EEBD42C587B7A57D /* SyncViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9181DC8FBE9849938F89C251 /* SyncViews.swift */; };
+		13C3D1B40CDE4A19AC4A465E /* Overview.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED9A20EDDC7C48E0919B498E /* Overview.swift */; };
+		E4CFFFFFCC6F4AF9951909AC /* JournalEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16BB0C8377094EDABD4F5989 /* JournalEntry.swift */; };
+		759008F2FDEB48C1A61542B7 /* PlanViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13708D47DD35454CA4594F2C /* PlanViews.swift */; };
+		6727A26D3EC748CE9214801D /* PortfolioViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3BC13B0BAA443EDB596CFC7 /* PortfolioViews.swift */; };
+		CC7D343C1BAF40AABF84D4EB /* WealthSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4ED43A7F218144549ADFA6F9 /* WealthSnapshot.swift */; };
 		F0BB9C53AD1143218B3AC984 /* LedgerSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66044C3F21964D8CA16B4B72 /* LedgerSync.swift */; };
 		15FDFF6BB7214A27A1CD43F3 /* LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */; };
 		13813EA1F2AD4E37B445E2F4 /* WealthLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 508098B79B7C40839EB1BD9E /* WealthLedger.swift */; };
@@ -26,6 +31,7 @@
 		D58166534BDE93C1F32F5C18 /* Notebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039D2224380150B8946846A3 /* Notebook.swift */; };
 		D71FA57C1EE22712EDF49003 /* June.json in Resources */ = {isa = PBXBuildFile; fileRef = 36C3B6A8B68506037C7F71AD /* June.json */; };
 		09B31A6A50E8482B8D900807 /* Ledger.json in Resources */ = {isa = PBXBuildFile; fileRef = 24510353B0B14607A6F2F443 /* Ledger.json */; };
+		860C44FE516142F394155D19 /* Journey.json in Resources */ = {isa = PBXBuildFile; fileRef = E8D9B673034141AA900AE824 /* Journey.json */; };
 		E1D9FECF4E1566180C180C7F /* Sample.json in Resources */ = {isa = PBXBuildFile; fileRef = 91342A16F3C18894287E2FB8 /* Sample.json */; };
 		EB7BD3EB18D2A1EE8901DEBB /* WealthViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */; };
 		FF5A4516D7CEB20D60A2E590 /* Display.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA581CD024851EA8CDFB0031 /* Display.swift */; };
@@ -45,6 +51,11 @@
 		039D2224380150B8946846A3 /* Notebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
 		0D8C37D630713AFA363CE9FE /* Finance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Finance.swift; sourceTree = "<group>"; };
 		9181DC8FBE9849938F89C251 /* SyncViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncViews.swift; sourceTree = "<group>"; };
+		ED9A20EDDC7C48E0919B498E /* Overview.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Overview.swift; sourceTree = "<group>"; };
+		16BB0C8377094EDABD4F5989 /* JournalEntry.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = JournalEntry.swift; sourceTree = "<group>"; };
+		13708D47DD35454CA4594F2C /* PlanViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PlanViews.swift; sourceTree = "<group>"; };
+		E3BC13B0BAA443EDB596CFC7 /* PortfolioViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PortfolioViews.swift; sourceTree = "<group>"; };
+		4ED43A7F218144549ADFA6F9 /* WealthSnapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WealthSnapshot.swift; sourceTree = "<group>"; };
 		66044C3F21964D8CA16B4B72 /* LedgerSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LedgerSync.swift; sourceTree = "<group>"; };
 		0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LedgerViews.swift; sourceTree = "<group>"; };
 		508098B79B7C40839EB1BD9E /* WealthLedger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WealthLedger.swift; sourceTree = "<group>"; };
@@ -53,6 +64,7 @@
 		2ED785FF8F7522AFF8070709 /* Research.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Research.swift; sourceTree = "<group>"; };
 		36C3B6A8B68506037C7F71AD /* June.json */ = {isa = PBXFileReference; includeInIndex = 1; path = June.json; sourceTree = "<group>"; };
 		24510353B0B14607A6F2F443 /* Ledger.json */ = {isa = PBXFileReference; includeInIndex = 1; path = Ledger.json; sourceTree = "<group>"; };
+		E8D9B673034141AA900AE824 /* Journey.json */ = {isa = PBXFileReference; includeInIndex = 1; path = Journey.json; sourceTree = "<group>"; };
 		49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WealthViews.swift; sourceTree = "<group>"; };
 		66A5FDBA6A165E67955F5F66 /* CockpitUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CockpitUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		6907780FDE5675DBCB144706 /* Reading.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Reading.swift; sourceTree = "<group>"; };
@@ -131,6 +143,7 @@
 				171E2F902AEBD0721369ECF8 /* Assets.xcassets */,
 				36C3B6A8B68506037C7F71AD /* June.json */,
 				24510353B0B14607A6F2F443 /* Ledger.json */,
+				E8D9B673034141AA900AE824 /* Journey.json */,
 			);
 			name = Resources;
 			path = Resources;
@@ -160,6 +173,11 @@
 				6907780FDE5675DBCB144706 /* Reading.swift */,
 				0D8C37D630713AFA363CE9FE /* Finance.swift */,
 				9181DC8FBE9849938F89C251 /* SyncViews.swift */,
+				ED9A20EDDC7C48E0919B498E /* Overview.swift */,
+				16BB0C8377094EDABD4F5989 /* JournalEntry.swift */,
+				13708D47DD35454CA4594F2C /* PlanViews.swift */,
+				E3BC13B0BAA443EDB596CFC7 /* PortfolioViews.swift */,
+				4ED43A7F218144549ADFA6F9 /* WealthSnapshot.swift */,
 				66044C3F21964D8CA16B4B72 /* LedgerSync.swift */,
 				0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */,
 				508098B79B7C40839EB1BD9E /* WealthLedger.swift */,
@@ -254,6 +272,7 @@
 				B90D0B907B2436E61B30F8C6 /* Assets.xcassets in Resources */,
 				D71FA57C1EE22712EDF49003 /* June.json in Resources */,
 				09B31A6A50E8482B8D900807 /* Ledger.json in Resources */,
+				860C44FE516142F394155D19 /* Journey.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -275,6 +294,11 @@
 				AFBA93C33E4CCEF560C9AC5F /* Reading.swift in Sources */,
 				12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */,
 				3AFF65E0EEBD42C587B7A57D /* SyncViews.swift in Sources */,
+				13C3D1B40CDE4A19AC4A465E /* Overview.swift in Sources */,
+				E4CFFFFFCC6F4AF9951909AC /* JournalEntry.swift in Sources */,
+				759008F2FDEB48C1A61542B7 /* PlanViews.swift in Sources */,
+				6727A26D3EC748CE9214801D /* PortfolioViews.swift in Sources */,
+				CC7D343C1BAF40AABF84D4EB /* WealthSnapshot.swift in Sources */,
 				F0BB9C53AD1143218B3AC984 /* LedgerSync.swift in Sources */,
 				15FDFF6BB7214A27A1CD43F3 /* LedgerViews.swift in Sources */,
 				13813EA1F2AD4E37B445E2F4 /* WealthLedger.swift in Sources */,
@@ -323,7 +347,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = WealthOS;
@@ -480,7 +504,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 5;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = WealthOS;

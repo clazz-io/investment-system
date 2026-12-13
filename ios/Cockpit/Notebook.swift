@@ -35,6 +35,7 @@ struct Archive: Codable {
     var bytes: Data
     var finance: Finance?
     var ledgerBytes: Data?
+    var wealthBytes: Data?
     var connectionID: UUID?
     var updatedAt: Date?
     var hidden: Bool?
@@ -125,11 +126,15 @@ struct Desk {
     var investment: Reading?
     var archive: Archive
     let ledger: WealthLedger?
+    let wealth: WealthSnapshot?
     var finance: Finance? { archive.finance }
     var hasFinances: Bool { ledger != nil || finance != nil }
     var hidden: Bool { archive.hidden ?? investment?.preferences.hidden ?? false }
     init(_ archive: Archive, mode: ReadingMode) throws {
-        ledger = try archive.ledgerBytes.map(WealthLedger.decode)
+        wealth = try archive.wealthBytes.map(WealthSnapshot.decode)
+        guard wealth == nil || (archive.ledgerBytes == nil && archive.bytes.isEmpty)
+        else { throw Snapshot.ImportError.selection }
+        ledger = try wealth?.ledger ?? archive.ledgerBytes.map(WealthLedger.decode)
         guard archive.finance?.valid != false, ledger == nil || archive.finance == nil,
             !archive.bytes.isEmpty || archive.finance != nil || ledger != nil
         else {
@@ -140,6 +145,7 @@ struct Desk {
         investment = archive.bytes.isEmpty ? nil : try Reading(archive, mode: mode)
     }
     var name: String {
+        if wealth?.demo == true { return "演示空间" }
         if mode == .synced { return "在线" }
         if mode == .demo { return "示例" }
         if finance?.synthetic == true { return "财务示例" }
@@ -158,6 +164,7 @@ struct Desk {
     @Published var problem: String?
     @Published var presented = false
     @Published var active = 0
+    @Published var investmentSection = 0
     @Published var busy = false
     @Published var session = UUID()
     private var demo: Archive?
@@ -181,10 +188,12 @@ struct Desk {
                 throw Snapshot.ImportError.invalid
             }
             if let contract = header.contract {
-                guard header.schemaVersion == nil, archive.finance == nil, archive.ledgerBytes == nil else {
+                guard header.schemaVersion == nil, archive.finance == nil, archive.ledgerBytes == nil, archive.wealthBytes == nil else {
                     throw Snapshot.ImportError.selection
                 }
-                if contract == WealthLedger.format {
+                if contract == WealthSnapshot.format {
+                    archive.wealthBytes = file
+                } else if contract == WealthLedger.format {
                     archive.ledgerBytes = file
                 } else {
                     archive.finance = try Finance.decode(file)
@@ -195,7 +204,7 @@ struct Desk {
                 investment = true
             }
         }
-        if archive.finance != nil || archive.ledgerBytes != nil { archive.hidden = mode != .demo }
+        if archive.finance != nil || archive.ledgerBytes != nil || archive.wealthBytes != nil { archive.hidden = mode != .demo }
         if mode == .retained && store.exists {
             let prior = try store.read()
             archive.notes = prior.notes
@@ -212,6 +221,7 @@ struct Desk {
         desk = reading
         session = UUID()
         active = 0
+        investmentSection = 0
     }
     func restore() throws {
         if store.exists { switchTo(try Desk(store.read(), mode: .retained)) } else { switchTo(nil) }

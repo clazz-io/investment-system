@@ -2,10 +2,13 @@ import Foundation
 import Security
 
 enum SyncError: Error, Equatable {
-    case address, token, unauthorized, unavailable, mismatch, rollback, invalid, oversized, storage
+    case conflict, rejected, forbidden, address, token, unauthorized, unavailable, mismatch, rollback, invalid, oversized, storage
 
     var message: String {
         switch self {
+        case .rejected: "请核对日期、金额、账户和类别，再提交。"
+        case .conflict: "账本版本或来源冲突。请刷新后核对原记录。"
+        case .forbidden: "当前授权不允许此操作。"
         case .address: "请输入受信任的 HTTPS 服务地址，只填写域名和端口。"
         case .token: "请检查访问令牌格式。"
         case .unauthorized: "令牌已失效或空间访问权已撤销。请重新连接。"
@@ -55,7 +58,7 @@ struct LedgerClient {
         SyncProfile(origin: origin.absoluteString, token: token, space: space, remember: remember, id: UUID())
     }
 
-    private func fetch(_ url: URL, limit: Int) async throws -> Data? {
+    private func fetch(_ url: URL, limit: Int, post: Data? = nil) async throws -> Data? {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
@@ -66,13 +69,21 @@ struct LedgerClient {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let post {
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = post
+        }
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse, http.url == url else { throw SyncError.invalid }
         switch http.statusCode {
         case 200: break
+        case 201 where post != nil: break
         case 204: return nil
-        case 401, 403, 404: throw SyncError.unauthorized
-        case 409: throw SyncError.rollback
+        case 401, 404: throw SyncError.unauthorized
+        case 403: throw post == nil ? SyncError.unauthorized : SyncError.forbidden
+        case 409: throw post == nil ? SyncError.rollback : SyncError.conflict
+        case 400, 422: throw post == nil ? SyncError.invalid : SyncError.rejected
         case 413: throw SyncError.oversized
         case 429, 500...599: throw SyncError.unavailable
         default: throw SyncError.invalid
@@ -98,7 +109,7 @@ struct LedgerClient {
     }
 
     func read(space: UUID, after: UInt64?, wait: Bool) async throws -> Desk? {
-        var url = origin.appending(path: "api/v1/spaces/\(space.uuidString.lowercased())/ledger-sync")
+        var url = origin.appending(path: "api/v1/spaces/\(space.uuidString.lowercased())/wealth-sync")
         if let after {
             url.append(queryItems: [URLQueryItem(name: "after", value: String(after)),
                                     URLQueryItem(name: "waitSeconds", value: wait ? "15" : "0")])
@@ -107,12 +118,40 @@ struct LedgerClient {
             guard after != nil else { throw SyncError.invalid }
             return nil
         }
-        let archive = Archive(bytes: Data(), ledgerBytes: data, hidden: true)
+        let archive = Archive(bytes: Data(), wealthBytes: data, hidden: true)
         guard let desk = try? Desk(archive, mode: .synced), let ledger = desk.ledger,
-              let version = UInt64(ledger.report.version) else { throw SyncError.invalid }
+              let wealth = desk.wealth, let version = UInt64(wealth.version) else { throw SyncError.invalid }
         guard ledger.space.id == space else { throw SyncError.mismatch }
         if let after, version <= after { throw SyncError.rollback }
         return desk
+    }
+
+    func post(_ command: JournalCommand, space: UUID) async throws -> JournalReceipt {
+        let url = origin.appending(path: "api/v1/spaces/\(space.uuidString.lowercased())/" + command.path)
+        guard let data = try await fetch(url, limit: 4096, post: command.body),
+              let receipt = try? JSONDecoder().decode(JournalReceipt.self, from: data),
+              receipt.id.nonempty != nil else { throw SyncError.invalid }
+        return receipt
+    }
+
+    func save(_ plan: HouseholdPlan, space: UUID) async throws -> String {
+        guard plan.valid else { throw SyncError.invalid }
+        let url = origin.appending(path: "api/v1/spaces/\(space.uuidString.lowercased())/plan")
+        struct Saved: Decodable { let version: String }
+        guard let data = try await fetch(url, limit: 4096, post: JSONEncoder().encode(plan)),
+              let saved = try? JSONDecoder().decode(Saved.self, from: data),
+              UInt64(saved.version) != nil else { throw SyncError.invalid }
+        return saved.version
+    }
+
+    func insight(space: UUID, version: String, topic: String, useModel: Bool) async throws -> Insight {
+        var url = origin.appending(path: "api/v1/spaces/\(space.uuidString.lowercased())/insights")
+        url.append(queryItems: [URLQueryItem(name: "topic", value: topic)])
+        guard let data = try await fetch(url, limit: 512 * 1024, post: useModel ? Data("{}".utf8) : nil),
+              let result = try? JSONDecoder().decode(Insight.self, from: data),
+              result.topic == topic, !result.asOf.isEmpty else { throw SyncError.invalid }
+        guard result.version == version else { throw SyncError.mismatch }
+        return result
     }
 }
 
@@ -248,13 +287,20 @@ extension Reader {
             var wait = false
             var retry: UInt64 = 1
             while !Task.isCancelled, self?.connection?.id == profile.id {
-                guard let raw = self?.desk?.ledger?.report.version, let version = UInt64(raw) else { return }
+                let version = self?.desk?.wealth.flatMap { UInt64($0.version) }
                 do {
                     let client = try profile.client()
                     let result = try await client.read(space: profile.space, after: version, wait: wait)
                     try Task.checkCancellation()
                     guard let self, self.connection?.id == profile.id else { return }
                     if var next = result {
+                        if let prior = self.desk?.wealth, next.wealth?.follows(prior) != true {
+                            throw SyncError.rollback
+                        }
+                        if let old = self.desk?.ledger, let previous = UInt64(old.report.version),
+                           let ledger = next.ledger, let fresh = UInt64(ledger.report.version), fresh < previous {
+                            throw SyncError.rollback
+                        }
                         next.archive.connectionID = profile.id
                         next.archive.updatedAt = Date()
                         next.archive.hidden = self.desk?.hidden ?? true
@@ -268,6 +314,8 @@ extension Reader {
                     }
                     self.syncState = .current
                     retry = 1
+                    // A misconfigured proxy may immediately return 204. Bound its request rate.
+                    if result == nil && wait { try await Task.sleep(nanoseconds: 250_000_000) }
                     wait = true
                 } catch {
                     guard !Task.isCancelled, self?.connection?.id == profile.id else { return }
@@ -282,7 +330,7 @@ extension Reader {
                         return
                     }
                     self?.syncState = .retrying
-                    do { try await Task.sleep(nanoseconds: retry * 1_000_000_000) }
+                    do { try await Task.sleep(nanoseconds: retry * UInt64.random(in: 750_000_000...1_000_000_000)) }
                     catch { return }
                     retry = min(retry * 2, 30)
                     wait = false

@@ -5,7 +5,7 @@ extension Reader {
   fileprivate func money(_ value: Decimal?) -> String { Fen.display(value, hidden: masked) }
 }
 
-private enum Detail {
+enum Detail {
   case metric(Metric)
   case account(WealthLedger.Account, period: Bool = false)
 
@@ -43,7 +43,7 @@ private enum Detail {
   }
 }
 
-private struct AmountLink: View {
+struct AmountLink: View {
   @EnvironmentObject private var reader: Reader
   let ledger: WealthLedger
   let detail: Detail
@@ -56,93 +56,6 @@ private struct AmountLink: View {
         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).readingSecondary()
           .accessibilityHidden(true)
       }.contentShape(Rectangle())
-    }.buttonStyle(.plain)
-  }
-}
-
-struct LedgerSummary: View {
-  @EnvironmentObject private var reader: Reader
-  @Environment(\.colorScheme) private var mode
-  @Environment(\.dynamicTypeSize) private var type
-  let ledger: WealthLedger
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      HStack {
-        Tag(label: ledger.space.title)
-        Text(ledger.space.name).lineLimit(1)
-        Spacer()
-        Text("v" + ledger.report.version).monospacedDigit()
-      }.font(.footnote).readingSecondary()
-      NavigationLink {
-        Evidence(ledger: ledger, detail: .metric(.net))
-      } label: {
-        VStack(alignment: .leading, spacing: 8) {
-          HStack {
-            Text("净资产").font(.headline)
-            Text("截至 " + ledger.report.to).font(.footnote.monospacedDigit()).readingSecondary()
-            Image(systemName: "chevron.right").font(.caption).readingSecondary()
-          }
-          Text(reader.money(ledger.amount(.net)))
-            .font(.system(size: 44, weight: .semibold, design: .rounded))
-            .minimumScaleFactor(0.42).lineLimit(1)
-        }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityIdentifier("ledger.net").padding(.vertical, 8)
-      let layout =
-        type.isAccessibilitySize
-        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 10))
-        : AnyLayout(HStackLayout(spacing: 12))
-      layout {
-        balanceLink(.cash)
-        balanceLink(.invested)
-        balanceLink(.debt)
-      }
-      .padding(16).floatingGlass(RoundedRectangle(cornerRadius: 22), active: true)
-    }
-    if ledger.report.metrics.contains(where: { !$0.gaps.isEmpty }) {
-      Notice(text: "部分金额待核对，点开指标可查看缺少的资料。", warning: true)
-    }
-    VStack(alignment: .leading, spacing: 4) {
-      NavigationLink {
-        LedgerSpending(ledger: ledger).inlineTitle()
-      } label: {
-        HStack {
-          Text("本期收支").font(.title3.bold())
-          Spacer()
-          Text(ledger.report.period).font(.footnote.monospacedDigit()).readingSecondary()
-          Image(systemName: "chevron.right").font(.caption).readingSecondary()
-        }.frame(minHeight: 44).contentShape(Rectangle())
-      }.buttonStyle(.plain).accessibilityIdentifier("ledger.spending")
-      ForEach([Metric.income, .consumption, .fees, .surplus], id: \.self) { metric in
-        if metric == .surplus { Divider() }
-        AmountLink(ledger: ledger, detail: .metric(metric))
-      }
-    }
-    HStack(spacing: 12) {
-      NavigationLink {
-        LedgerAccounts(ledger: ledger).inlineTitle()
-      } label: {
-        Label("查看账户", systemImage: "building.columns")
-      }
-      Spacer()
-      NavigationLink {
-        LedgerJournal(ledger: ledger).inlineTitle()
-      } label: {
-        Label("全部流水", systemImage: "list.bullet.rectangle")
-      }
-    }.font(.subheadline.weight(.medium)).frame(minHeight: 44).foregroundStyle(Color.accent(mode))
-    Divider()
-  }
-
-  private func balanceLink(_ metric: Metric) -> some View {
-    NavigationLink {
-      Evidence(ledger: ledger, detail: .metric(metric))
-    } label: {
-      VStack(alignment: .leading, spacing: 6) {
-        Text(metric.title).font(.footnote).readingSecondary()
-        Text(reader.money(ledger.amount(metric))).font(.headline.monospacedDigit())
-          .lineLimit(1).minimumScaleFactor(0.65)
-      }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
     }.buttonStyle(.plain)
   }
 }
@@ -259,7 +172,7 @@ struct LedgerJournal: View {
   }
 }
 
-private struct Evidence: View {
+struct Evidence: View {
   @EnvironmentObject private var reader: Reader
   let ledger: WealthLedger
   let detail: Detail
@@ -316,6 +229,12 @@ private struct EntryPage: View {
     Page {
       Text(reader.masked ? "账务事件" : event.label).font(.title.bold())
       Text(event.bookedOn + " · " + ledger.space.name).font(.subheadline).readingSecondary()
+      if let report = reader.desk?.wealth, report.writable, reader.connection != nil,
+         !reader.masked, event.kind == "JOURNAL" && event.reversedBy == nil {
+        NavigationLink("冲销这笔记录") {
+          JournalEditor(snapshot: report, action: .reversal(event))
+        }.accessibilityIdentifier("journal.reverse")
+      }
       Heading(title: "复式分录")
       ForEach(event.postings.indices, id: \.self) { index in
         let line = event.postings[index]
@@ -335,6 +254,7 @@ private struct EntryPage: View {
         Pair(key: "事件", value: event.id)
         if let id = event.reversesId { Pair(key: "冲销原事件", value: id) }
         if let id = event.reversedBy { Pair(key: "冲销凭证", value: id) }
+
       }
     }.navigationTitle("凭证详情").inlineTitle()
   }

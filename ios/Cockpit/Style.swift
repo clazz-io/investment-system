@@ -1,28 +1,29 @@
 import SwiftUI
 
 extension Color {
+    static let hero = Color(red: 22 / 255, green: 43 / 255, blue: 41 / 255)
     static func ink(_ mode: ColorScheme) -> Color {
         mode == .dark
-            ? Color(red: 0.91, green: 0.93, blue: 0.97)
+            ? Color(white: 0.96)
             : Color(red: 24 / 255, green: 38 / 255, blue: 52 / 255)
     }
     static func muted(_ mode: ColorScheme) -> Color {
-        mode == .dark ? Color(red: 0.71, green: 0.77, blue: 0.84) : Color(red: 0.34, green: 0.40, blue: 0.47)
+        mode == .dark ? Color(white: 0.69) : Color(red: 0.34, green: 0.40, blue: 0.47)
     }
     static func accent(_ mode: ColorScheme) -> Color {
         mode == .dark
-            ? Color(red: 0.58, green: 0.72, blue: 1) : Color(red: 0.10, green: 0.33, blue: 0.78)
+            ? Color(red: 0.51, green: 0.88, blue: 0.76) : Color(red: 0.08, green: 0.40, blue: 0.32)
     }
     static func warning(_ mode: ColorScheme) -> Color {
         mode == .dark ? Color(red: 1, green: 0.76, blue: 0.41) : Color(red: 0.55, green: 0.32, blue: 0.03)
     }
     static func surface(_ mode: ColorScheme) -> Color {
-        mode == .dark ? Color(red: 0.108, green: 0.137, blue: 0.18) : .white
+        mode == .dark ? Color(white: 0.155) : .white
     }
     static func canvas(_ mode: ColorScheme) -> Color {
         mode == .dark
-            ? Color(red: 0.055, green: 0.073, blue: 0.10)
-            : Color(red: 0.981, green: 0.985, blue: 0.997)
+            ? Color(white: 29 / 255)
+            : Color(red: 0.962, green: 0.973, blue: 0.968)
     }
 }
 
@@ -287,11 +288,11 @@ struct Facade: View {
                     let ink =
                         dark
                         ? Color(red: 0.23, green: 0.55, blue: 0.95)
-                        : Color(red: 0.06, green: 0.29, blue: 0.62)
+                        : Color(red: 0.08, green: 0.35, blue: 0.31)
                     let pale =
                         dark
                         ? Color(red: 0.35, green: 0.72, blue: 0.85)
-                        : Color(red: 0.48, green: 0.83, blue: 0.94)
+                        : Color(red: 0.45, green: 0.80, blue: 0.64)
                     // Sweep the outer edge through a fan of narrow reflecting facets.
                     for layer in 0...2 {
                         let count = [39, 42, 26][layer]
@@ -367,7 +368,7 @@ struct Dock: View {
                             selected ? .fill : .none
                         )
                         .overlay(alignment: .topTrailing) {
-                            if i == labels.count - 1 && count > 0 {
+                            if i == 2 && count > 0 {
                                 Circle().fill(Color.orange).frame(width: 7, height: 7).offset(x: 5, y: -1)
                             }
                         }
@@ -382,7 +383,7 @@ struct Dock: View {
                         }.contentShape(Capsule())
                 }.buttonStyle(.plain).accessibilityLabel(labels[i])
                     .accessibilityAddTraits(selected ? .isSelected : [])
-                    .accessibilityValue(i == labels.count - 1 && count > 0 ? "\(count) 家待复核" : "")
+                    .accessibilityValue(i == 2 && count > 0 ? "\(count) 家待复核" : "")
             }
         }.padding(5).floatingGlass(Capsule()).sensoryFeedback(.selection, trigger: index)
     }

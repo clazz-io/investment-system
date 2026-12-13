@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
         var body: some Scene {
             WindowGroup {
                 CockpitRoot()
+                    .preferredColorScheme(.dark)
                     .environment(\.locale, Locale(identifier: "zh_CN"))
                     #if os(macOS)
                         .frame(minWidth: 385, minHeight: 680)
@@ -77,14 +78,12 @@ struct CockpitRoot: View {
                 #if os(macOS)
                     DesktopTabs(desk: desk).id(reader.session).disabled(reader.busy)
                 #else
-                    TabView(selection: $reader.active) {
-                        ForEach(desk.tabs.indices, id: \.self) { i in
-                            let section = desk.tabs[i]
-                            tab { Landing(section: section, desk: desk) }
-                                .tabItem { Label(section.rawValue, systemImage: section.icon) }
-                                .badge(section == .review ? desk.queue : 0).tag(i)
-                        }
-                    }.id(reader.session).disabled(reader.busy)
+                    let i = desk.tabs.indices.contains(reader.active) ? reader.active : 0
+                    VStack(spacing: 0) {
+                        tab { Landing(section: desk.tabs[i], desk: desk) }
+                            .id(reader.active).id(reader.session).disabled(reader.busy)
+                        OverviewTabs(queue: desk.queue)
+                    }
                 #endif
             } else if started && !reader.busy {
                 welcome
@@ -93,7 +92,7 @@ struct CockpitRoot: View {
                 ProgressView("正在打开资料").padding(24).background(
                     .regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
-        }.tint(.accent(mode))
+        }.tint(.accent(mode)).background(Color.canvas(mode).ignoresSafeArea())
             .safeAreaInset(edge: .top, spacing: 0) {
                 if reader.connection != nil && reader.syncState != .current && reader.syncState != .checking {
                     SyncIndicator().padding(.horizontal, 18).padding(.vertical, 9).background(.regularMaterial)
@@ -178,7 +177,7 @@ struct CockpitRoot: View {
     private var welcome: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Spacer(minLength: 142)
+                Spacer(minLength: 72)
                 Text("WealthOS").font(.system(size: 44, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
                 Text("资产、收支和投资研究，一处看清。")
                     .font(.title3).readingSecondary().lineSpacing(5)
@@ -192,6 +191,8 @@ struct CockpitRoot: View {
                 }.padding(.top, 8)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("试用示例").font(.subheadline.weight(.medium)).readingSecondary()
+                    example("三市场财富总览", detail: "两家券商 · 14 期净值和月度变化归因", icon: "chart.donut", ledger: true, journey: true)
+                    Divider()
                     example("账本与流水", detail: "从净消费追溯到信用卡退款", icon: "book.closed", ledger: true)
                     Divider()
                     example("月报与投资", detail: "查看备用金、持仓和研究便签", icon: "chart.pie", ledger: false)
@@ -200,7 +201,7 @@ struct CockpitRoot: View {
                     Text("在「文件」中选取电脑导出的 WealthOS 账本或财务月报，可同时选取投资资料。所有文件均为 JSON 格式。")
                 }
                     .font(.subheadline).readingSecondary()
-                Label("只读同步 · 财务金额默认隐藏", systemImage: "lock")
+                Label("按空间权限同步 · 财务金额默认隐藏", systemImage: "lock")
                     .font(.footnote).readingSecondary()
                 if reader.store.exists {
                     Button("清除本机资料和便签", role: .destructive) { reset = true }
@@ -217,8 +218,8 @@ struct CockpitRoot: View {
         }.disabled(reader.busy)
     }
 
-    private func example(_ title: String, detail: String, icon: String, ledger: Bool) -> some View {
-        Button { demo(ledger: ledger) } label: {
+    private func example(_ title: String, detail: String, icon: String, ledger: Bool, journey: Bool = false) -> some View {
+        Button { demo(ledger: ledger, journey: journey) } label: {
             HStack(spacing: 14) {
                 Image(systemName: icon).font(.title2).foregroundStyle(Color.accent(mode))
                     .frame(width: 44, height: 44).background(Color.accent(mode).opacity(0.09), in: Circle())
@@ -227,7 +228,7 @@ struct CockpitRoot: View {
                     Text(detail).font(.subheadline).readingSecondary()
                 }
             }
-        }.buttonStyle(.plain).accessibilityIdentifier(ledger ? "ledger.demo" : "demo")
+        }.buttonStyle(.plain).accessibilityIdentifier(journey ? "journey.demo" : ledger ? "ledger.demo" : "demo")
     }
 
     private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -261,8 +262,8 @@ struct CockpitRoot: View {
         pending = mode
         picking = true
     }
-    private func demo(ledger: Bool) {
-        let names = ledger ? ["Ledger"] : ["Sample", "June"]
+    private func demo(ledger: Bool, journey: Bool = false) {
+        let names = journey ? ["Journey"] : ledger ? ["Ledger"] : ["Sample", "June"]
         let urls = names.compactMap { Bundle.main.url(forResource: $0, withExtension: "json") }
         guard urls.count == names.count else {
             reader.problem = "找不到演示资料。"
@@ -410,52 +411,83 @@ struct SourceSettings: View {
     }
 }
 
-enum Destination: String {
+enum Destination: String, CaseIterable {
     case overview = "总览"
-    case spending = "收支"
-    case positions = "持仓"
-    case research = "研究"
-    case review = "复核"
-    case assets = "资产"
-    case accounts = "账户"
-    case journal = "流水"
-    var icon: String {
-        switch self {
-        case .overview: "square.grid.2x2"
-        case .spending: "arrow.up.arrow.down"
-        case .positions: "chart.pie"
-        case .research: "book"
-        case .review: "checklist"
-        case .assets, .accounts: "building.columns"
-        case .journal: "list.bullet.rectangle"
-        }
-    }
+    case finance = "财务"
+    case investing = "投资"
+    case plan = "规划"
+    case ai = "AI"
+
+
 }
+
 extension Desk {
-    var tabs: [Destination] {
-        if ledger != nil && investment == nil { return [.overview, .spending, .accounts, .journal] }
-        if investment == nil { return [.overview, .spending, .assets] }
-        if !hasFinances { return [.overview, .positions, .research, .review] }
-        return [.overview, .spending, .positions, .research, .review]
-    }
+    var tabs: [Destination] { Destination.allCases }
     var queue: Int { investment?.data.decisions.count ?? 0 }
 }
+
 struct Landing: View {
     let section: Destination
     let desk: Desk
+    @EnvironmentObject private var reader: Reader
+    @State private var financialSection = 0
+
     var body: some View {
         switch section {
         case .overview: Today(desk: desk)
-        case .spending:
-            if let ledger = desk.ledger { LedgerSpending(ledger: ledger) }
-            else if let f = desk.finance { Spending(finance: f) }
-        case .accounts: if let ledger = desk.ledger { LedgerAccounts(ledger: ledger) }
-        case .journal: if let ledger = desk.ledger { LedgerJournal(ledger: ledger) }
-        case .assets: if let f = desk.finance { BalanceSheet(finance: f) }
-        case .positions: if let r = desk.investment { Positions(reading: r) }
-        case .research: if let r = desk.investment { Research(reading: r) }
-        case .review: if let r = desk.investment { Review(reading: r) }
+        case .finance:
+            if desk.hasFinances {
+                VStack(spacing: 0) {
+                    if let snapshot = desk.wealth, reader.connection != nil {
+                        JournalTools(snapshot: snapshot)
+                    }
+                    Choices(titles: desk.ledger != nil ? ["收支", "账户", "流水"] : ["收支", "资产"],
+                            selection: $financialSection).padding(.horizontal, 16)
+                    if let ledger = desk.ledger {
+                        switch financialSection {
+                        case 1: LedgerAccounts(ledger: ledger)
+                        case 2: LedgerJournal(ledger: ledger)
+                        default: LedgerSpending(ledger: ledger)
+                        }
+                    } else if let f = desk.finance {
+                        if financialSection == 0 { Spending(finance: f) }
+                        else { BalanceSheet(finance: f) }
+                    }
+                }.navigationTitle("财务").inlineTitle()
+            } else { MissingArea(title: "财务", message: "连接空间或打开账本，查看收支、账户和流水。") }
+        case .investing:
+            if let portfolio = desk.wealth?.investment {
+                PortfolioView(portfolio: portfolio)
+            } else if let r = desk.investment {
+                VStack(spacing: 0) {
+                    Choices(titles: ["持仓", "研究", "复核"], selection: $reader.investmentSection)
+                        .padding(.horizontal, 16)
+                    switch reader.investmentSection {
+                    case 1: Research(reading: r)
+                    case 2: Review(reading: r)
+                    default: Positions(reading: r)
+                    }
+                }.navigationTitle("投资").inlineTitle()
+            } else {
+                MissingArea(title: "投资", message: desk.wealth == nil
+                    ? "连接财富空间，或打开投资研究资料。"
+                    : "当前空间尚未接入投资快照。请在工作台绑定券商账户并核验来源。")
+            }
+        case .plan: PlanView(desk: desk)
+        case .ai: InsightsView(desk: desk)
         }
+    }
+}
+
+struct MissingArea: View {
+    @EnvironmentObject private var reader: Reader
+    let title, message: String
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: "folder")
+        } description: { Text(message) } actions: {
+            Button(reader.connection == nil ? "资料与账户" : "同步设置") { reader.presented = true }
+        }.navigationTitle(title)
     }
 }
 #if os(macOS)
@@ -484,12 +516,7 @@ struct Landing: View {
                 }.foregroundStyle(Color.ink(mode)).background(Color.canvas(mode)).safeAreaInset(
                     edge: .bottom, spacing: 0
                 ) {
-                    Dock(
-                        index: $reader.active, labels: desk.tabs.map(\.rawValue),
-                        icons: desk.tabs.map(\.icon), count: desk.queue
-                    )
-                    .frame(maxWidth: 460).padding(.horizontal, 14).padding(.bottom, 12).aboveContent(
-                        mode)
+                    OverviewTabs(queue: desk.queue)
                 }
             }.id(i)
         }

@@ -6,7 +6,7 @@ struct Fen: Decodable, Equatable {
   let value: Decimal
   init(from decoder: Decoder) throws {
     let text = try decoder.singleValueContainer().decode(String.self)
-    guard text.utf8.count <= 29, text.last?.isNumber == true,
+    guard text.utf8.count <= 29, text.last?.isNumber == true, !text.contains("."),
       let n = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
       NSDecimalNumber(decimal: n).stringValue == text, text.filter(\.isNumber).count <= 28
     else { throw Snapshot.ImportError.invalid }
@@ -118,7 +118,7 @@ struct WealthLedger: Decodable {
     return ledger
   }
 
-  private var valid: Bool {
+  var valid: Bool {
     let date = DateFormatter()
     date.locale = Locale(identifier: "en_US_POSIX")
     date.timeZone = TimeZone(secondsFromGMT: 0)

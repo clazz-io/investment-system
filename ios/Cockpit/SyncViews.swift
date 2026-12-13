@@ -21,10 +21,10 @@ struct SyncLogin: View {
                             #if os(iOS)
                                 .keyboardType(.URL).textInputAutocapitalization(.never)
                             #endif
-                        SecureField("只读访问令牌", text: $token)
+                        SecureField("设备访问令牌", text: $token)
                             .accessibilityIdentifier("sync.token")
                     } header: { Text("WealthOS 服务") } footer: {
-                        Text("只连接你信任的服务。请使用只读令牌，App 只会获取空间和已入账的账本。")
+                        Text("只连接你信任的服务。使用本机设备令牌。保存规划需要写入权限，不会发起交易。")
                     }.autocorrectionDisabled().disabled(loading)
                     Section {
                         Button("读取可用空间") { request(nil) }
@@ -147,6 +147,14 @@ struct SyncSettings: View {
                     Section("同步状态") {
                         Tag(label: reader.syncState.label, warning: reader.syncState != .current)
                         Pair(key: ledger.space.title, value: ledger.space.name)
+                        if let report = desk.wealth {
+                            Pair(key: "财富版本", value: "v" + report.version)
+                            if let investments = report.investment {
+                                Pair(key: "投资版本", value: investments.revision)
+                                Pair(key: "汇率版本", value: investments.fxVersion)
+                                Pair(key: "研究版本", value: investments.researchVersion)
+                            }
+                        }
                         Pair(key: "账本版本", value: "v" + ledger.report.version)
                         Pair(key: "收支期间", value: ledger.report.period)
                         if let date = desk.archive.updatedAt {
@@ -162,7 +170,7 @@ struct SyncSettings: View {
                         ))
                         Text(profile.remember ? "已记住连接，重启后自动重连。" : "本次连接仅在内存中保留。")
                             .font(.footnote)
-                        Text("仅同步已入账的变动。离开前台暂停，返回时自动核对。")
+                        Text("同步账本、投资和规划。离开前台暂停，返回时自动核对。")
                             .font(.footnote).readingSecondary()
                     }
                     Section {

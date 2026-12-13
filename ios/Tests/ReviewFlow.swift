@@ -31,7 +31,7 @@ final class ReviewFlow: XCTestCase {
         XCTAssertFalse(contains("16,860").exists)
         XCTAssertTrue(button("ledger.net").label.contains("••••"))
         button("amounts").tap()
-        app.tabBars.buttons["收支"].tap()
+        app.buttons["tab.财务"].tap()
         XCTAssertTrue(button("ledger.credit").waitForExistence(timeout: 6))
         if !button("ledger.credit").isHittable { app.swipeUp() }
         XCTAssertTrue(button("ledger.credit").label.contains("800"))
@@ -45,10 +45,12 @@ final class ReviewFlow: XCTestCase {
         XCTAssertTrue(contains("synthetic/card-refund").waitForExistence(timeout: 6))
         XCTAssertTrue(contains("借贷平衡").exists)
         capture("Ledger-Event")
-        app.tabBars.buttons["账户"].tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars.buttons.firstMatch.tap()
+        button("账户").tap()
         XCTAssertTrue(contains("银行存款").waitForExistence(timeout: 5))
         XCTAssertTrue(contains("13,640").exists)
-        app.tabBars.buttons["流水"].tap()
+        button("流水").tap()
         XCTAssertTrue(contains("钱包采买").waitForExistence(timeout: 5))
         capture("Ledger-Journal")
         button("本期消费").tap()
@@ -119,7 +121,7 @@ final class ReviewFlow: XCTestCase {
                 ).firstMatch.waitForExistence(timeout: 4))
         }
         capture("02-CashChanges")
-        app.tabBars.buttons["总览"].tap()
+        app.buttons["tab.总览"].tap()
         touch("to.reserve")
         XCTAssertTrue(element("预留的付款").waitForExistence(timeout: 5))
         capture("02-Reserve")
@@ -155,6 +157,7 @@ final class ReviewFlow: XCTestCase {
         touch("保存")
         XCTAssertTrue(element("compose").waitForExistence(timeout: 6))
         app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["tab.投资"].tap()
         touch("复核")
         touch("copy")
         XCTAssertTrue(element("copied").waitForExistence(timeout: 4))
@@ -231,5 +234,89 @@ final class LinkFlow: XCTestCase {
         app.launch()
         XCTAssertTrue(button("sync.connect").waitForExistence(timeout: 8))
         XCTAssertFalse(button("ledger.net").exists)
+    }
+}
+
+// Run explicitly with a synthetic M2 server and a fresh, disposable simulator.
+// A second process posts a signed FX-only revision after the first screenshot.
+final class WealthLive: XCTestCase {
+    @MainActor func testOverviewStyle() throws {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-cockpitUITest", "-syncUITest", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        func tap(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 15), id)
+            button.tap()
+        }
+        func capture(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = "Wealth-" + name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        app.launch()
+        tap("sync.connect")
+        tap("sync.spaces")
+        tap("sync.space")
+        tap("amounts")
+        let net = app.buttons["ledger.net"].firstMatch
+        XCTAssertTrue(net.waitForExistence(timeout: 12))
+        XCTAssertTrue(net.label.contains("104,061.76"))
+        XCTAssertTrue(app.buttons["overview.distribution"].waitForExistence(timeout: 10))
+        capture("OverviewTop")
+        app.swipeUp()
+        let detail = app.buttons["overview.attribution"].firstMatch
+        XCTAssertTrue(detail.waitForExistence(timeout: 12))
+        XCTAssertTrue(detail.label.contains("8,840"))
+        XCTAssertTrue(detail.label.contains("−496.40"))
+        XCTAssertTrue(detail.label.contains("−293.90"))
+        capture("Attribution")
+        detail.tap()
+        XCTAssertTrue(app.navigationBars["变化归因"].waitForExistence(timeout: 8))
+        app.terminate()
+    }
+
+    @MainActor func testOnlyFXUpdate() throws {
+        let app = XCUIApplication()
+        continueAfterFailure = false
+        app.launchArguments = ["-cockpitUITest", "-syncUITest", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        func tap(_ id: String) {
+            let button = app.buttons[id].firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 12), id)
+            button.tap()
+        }
+        func amount(_ text: String, timeout: TimeInterval) {
+            let predicate = NSPredicate(format: "label CONTAINS %@", text)
+            let result = app.buttons.matching(identifier: "ledger.net").matching(predicate).firstMatch
+            XCTAssertTrue(result.waitForExistence(timeout: timeout), text)
+        }
+        func capture(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = "Wealth-" + name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        app.launch()
+        tap("sync.connect")
+        tap("sync.spaces")
+        tap("sync.space")
+        tap("amounts")
+        amount("17,160", timeout: 10)
+        capture("BeforeFX")
+        amount("17,260", timeout: 75)
+        capture("AfterFX")
+        app.buttons["tab.投资"].tap()
+        XCTAssertTrue(app.buttons["现金与融资"].waitForExistence(timeout: 10))
+        capture("Investments")
+        app.buttons["tab.规划"].tap()
+        XCTAssertTrue(app.textFields["预算月份"].waitForExistence(timeout: 10))
+        capture("Plan")
+        app.buttons["tab.AI"].tap()
+        XCTAssertTrue(app.buttons["insight.spending"].waitForExistence(timeout: 10))
+        let response = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "模型")).firstMatch
+        XCTAssertTrue(response.waitForExistence(timeout: 15))
+        capture("AI")
+        app.terminate()
     }
 }
