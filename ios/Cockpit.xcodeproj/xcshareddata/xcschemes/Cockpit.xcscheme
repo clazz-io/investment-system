@@ -20,6 +20,20 @@
                ReferencedContainer = "container:Cockpit.xcodeproj">
             </BuildableReference>
          </BuildActionEntry>
+         <BuildActionEntry
+            buildForTesting = "YES"
+            buildForRunning = "NO"
+            buildForProfiling = "NO"
+            buildForArchiving = "NO"
+            buildForAnalyzing = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "10434894E7C0607A56A463B4"
+               BuildableName = "CockpitUITests.xctest"
+               BlueprintName = "CockpitUITests"
+               ReferencedContainer = "container:Cockpit.xcodeproj">
+            </BuildableReference>
+         </BuildActionEntry>
       </BuildActionEntries>
    </BuildAction>
    <TestAction
@@ -37,6 +51,16 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "10434894E7C0607A56A463B4"
+               BuildableName = "CockpitUITests.xctest"
+               BlueprintName = "CockpitUITests"
+               ReferencedContainer = "container:Cockpit.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

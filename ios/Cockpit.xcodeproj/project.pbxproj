@@ -8,30 +8,65 @@
 
 /* Begin PBXBuildFile section */
 		0370FCDA5880DA73A762C94C /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A01DA3CEF53A5153B73CCF15 /* Foundation.framework */; };
+		12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D8C37D630713AFA363CE9FE /* Finance.swift */; };
 		41E8EB7A64E2C257A4360663 /* Research.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED785FF8F7522AFF8070709 /* Research.swift */; };
 		442B319EAD23169DD2578CAF /* CockpitApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23AA2602D512DA535D9DA53 /* CockpitApp.swift */; };
 		71776EDCEC4298A350995E7A /* Today.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83234AF15B8B697CE1437DFA /* Today.swift */; };
+		7ECE395EB7AF76C227B80911 /* ReviewFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFB9EEA9376972C3356EA6BB /* ReviewFlow.swift */; };
+		935012357B0413B1D5745388 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6CA98AA4FA31496010FE3540 /* Foundation.framework */; };
+		A1F00AAE00015805E3BAC405 /* Handoff.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9A654069A2AE3712020838B0 /* Handoff.swift */; };
 		AE2C948D2D73F15E45B41B8C /* Snapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E029DC84D77DF1C74E87C34 /* Snapshot.swift */; };
+		AFBA93C33E4CCEF560C9AC5F /* Reading.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6907780FDE5675DBCB144706 /* Reading.swift */; };
 		B5B13CCE734B7C0577B97B36 /* Style.swift in Sources */ = {isa = PBXBuildFile; fileRef = F309D4EBA03C6172EC15505E /* Style.swift */; };
 		B90D0B907B2436E61B30F8C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 171E2F902AEBD0721369ECF8 /* Assets.xcassets */; };
+		D58166534BDE93C1F32F5C18 /* Notebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039D2224380150B8946846A3 /* Notebook.swift */; };
+		D71FA57C1EE22712EDF49003 /* June.json in Resources */ = {isa = PBXBuildFile; fileRef = 36C3B6A8B68506037C7F71AD /* June.json */; };
 		E1D9FECF4E1566180C180C7F /* Sample.json in Resources */ = {isa = PBXBuildFile; fileRef = 91342A16F3C18894287E2FB8 /* Sample.json */; };
+		EB7BD3EB18D2A1EE8901DEBB /* WealthViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */; };
 		FF5A4516D7CEB20D60A2E590 /* Display.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA581CD024851EA8CDFB0031 /* Display.swift */; };
 /* End PBXBuildFile section */
 
+/* Begin PBXContainerItemProxy section */
+		09FF03CB2FBC96EA3C89C73E /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = B3DCF3B6569ACF26C31BE366 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 864D5DBA67F23AC0EBA7AF7C;
+			remoteInfo = Cockpit;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		039D2224380150B8946846A3 /* Notebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
+		0D8C37D630713AFA363CE9FE /* Finance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Finance.swift; sourceTree = "<group>"; };
 		131DEF0992325DF8440B392F /* Cockpit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Cockpit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		171E2F902AEBD0721369ECF8 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2ED785FF8F7522AFF8070709 /* Research.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Research.swift; sourceTree = "<group>"; };
+		36C3B6A8B68506037C7F71AD /* June.json */ = {isa = PBXFileReference; includeInIndex = 1; path = June.json; sourceTree = "<group>"; };
+		49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WealthViews.swift; sourceTree = "<group>"; };
+		66A5FDBA6A165E67955F5F66 /* CockpitUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CockpitUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		6907780FDE5675DBCB144706 /* Reading.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Reading.swift; sourceTree = "<group>"; };
+		6CA98AA4FA31496010FE3540 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
 		83234AF15B8B697CE1437DFA /* Today.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Today.swift; sourceTree = "<group>"; };
 		91342A16F3C18894287E2FB8 /* Sample.json */ = {isa = PBXFileReference; includeInIndex = 1; path = Sample.json; sourceTree = "<group>"; };
+		9A654069A2AE3712020838B0 /* Handoff.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Handoff.swift; sourceTree = "<group>"; };
 		9E029DC84D77DF1C74E87C34 /* Snapshot.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Snapshot.swift; sourceTree = "<group>"; };
 		A01DA3CEF53A5153B73CCF15 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = System/Library/Frameworks/Foundation.framework; sourceTree = SDKROOT; };
+		EFB9EEA9376972C3356EA6BB /* ReviewFlow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ReviewFlow.swift; sourceTree = "<group>"; };
 		F23AA2602D512DA535D9DA53 /* CockpitApp.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = CockpitApp.swift; sourceTree = "<group>"; };
 		F309D4EBA03C6172EC15505E /* Style.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Style.swift; sourceTree = "<group>"; };
 		FA581CD024851EA8CDFB0031 /* Display.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Display.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		769E3A3DBDEF5A97D67FED9D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				935012357B0413B1D5745388 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E107DA9ABBC65A8FF88301E3 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -49,6 +84,7 @@
 				43672549316BB02ADA54C491 /* Products */,
 				8A407F18587047F1A838E2F6 /* Frameworks */,
 				D444DB2851B1FBC049F46B01 /* Cockpit */,
+				89F403DDB685D076AAC0290E /* Tests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -56,8 +92,18 @@
 			isa = PBXGroup;
 			children = (
 				131DEF0992325DF8440B392F /* Cockpit.app */,
+				66A5FDBA6A165E67955F5F66 /* CockpitUITests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		89F403DDB685D076AAC0290E /* Tests */ = {
+			isa = PBXGroup;
+			children = (
+				EFB9EEA9376972C3356EA6BB /* ReviewFlow.swift */,
+			);
+			name = Tests;
+			path = Tests;
 			sourceTree = "<group>";
 		};
 		8A407F18587047F1A838E2F6 /* Frameworks */ = {
@@ -73,6 +119,7 @@
 			children = (
 				91342A16F3C18894287E2FB8 /* Sample.json */,
 				171E2F902AEBD0721369ECF8 /* Assets.xcassets */,
+				36C3B6A8B68506037C7F71AD /* June.json */,
 			);
 			name = Resources;
 			path = Resources;
@@ -82,6 +129,7 @@
 			isa = PBXGroup;
 			children = (
 				A01DA3CEF53A5153B73CCF15 /* Foundation.framework */,
+				6CA98AA4FA31496010FE3540 /* Foundation.framework */,
 			);
 			name = iOS;
 			sourceTree = "<group>";
@@ -96,6 +144,11 @@
 				F309D4EBA03C6172EC15505E /* Style.swift */,
 				83234AF15B8B697CE1437DFA /* Today.swift */,
 				9640EB629A17085CA6514DEA /* Resources */,
+				9A654069A2AE3712020838B0 /* Handoff.swift */,
+				039D2224380150B8946846A3 /* Notebook.swift */,
+				6907780FDE5675DBCB144706 /* Reading.swift */,
+				0D8C37D630713AFA363CE9FE /* Finance.swift */,
+				49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */,
 			);
 			name = Cockpit;
 			path = Cockpit;
@@ -104,6 +157,24 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		10434894E7C0607A56A463B4 /* CockpitUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 5CCE7B9F4AD294330FC34454 /* Build configuration list for PBXNativeTarget "CockpitUITests" */;
+			buildPhases = (
+				F7CF836ECD854D9DF130979F /* Sources */,
+				769E3A3DBDEF5A97D67FED9D /* Frameworks */,
+				CDFB8867065E6D136AD47857 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				038B374729EACBB9DF341078 /* PBXTargetDependency */,
+			);
+			name = CockpitUITests;
+			productName = CockpitUITests;
+			productReference = 66A5FDBA6A165E67955F5F66 /* CockpitUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		864D5DBA67F23AC0EBA7AF7C /* Cockpit */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = DFD62675F1B975DD18E4F149 /* Build configuration list for PBXNativeTarget "Cockpit" */;
@@ -147,17 +218,26 @@
 			projectRoot = "";
 			targets = (
 				864D5DBA67F23AC0EBA7AF7C /* Cockpit */,
+				10434894E7C0607A56A463B4 /* CockpitUITests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		CDFB8867065E6D136AD47857 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E114DD78509E4AEFB266814F /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				E1D9FECF4E1566180C180C7F /* Sample.json in Resources */,
 				B90D0B907B2436E61B30F8C6 /* Assets.xcassets in Resources */,
+				D71FA57C1EE22712EDF49003 /* June.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -174,12 +254,48 @@
 				AE2C948D2D73F15E45B41B8C /* Snapshot.swift in Sources */,
 				B5B13CCE734B7C0577B97B36 /* Style.swift in Sources */,
 				71776EDCEC4298A350995E7A /* Today.swift in Sources */,
+				A1F00AAE00015805E3BAC405 /* Handoff.swift in Sources */,
+				D58166534BDE93C1F32F5C18 /* Notebook.swift in Sources */,
+				AFBA93C33E4CCEF560C9AC5F /* Reading.swift in Sources */,
+				12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */,
+				EB7BD3EB18D2A1EE8901DEBB /* WealthViews.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		F7CF836ECD854D9DF130979F /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				7ECE395EB7AF76C227B80911 /* ReviewFlow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		038B374729EACBB9DF341078 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = Cockpit;
+			target = 864D5DBA67F23AC0EBA7AF7C /* Cockpit */;
+			targetProxy = 09FF03CB2FBC96EA3C89C73E /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		15B62320ECF4A9FAE5A36884 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.clazz.InvestmentCockpit.UITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Cockpit;
+			};
+			name = Debug;
+		};
 		3E9F35F962213FC9C4E6A65F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -190,7 +306,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "投资驾驶舱";
+				INFOPLIST_KEY_CFBundleDisplayName = "个人财务";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -206,6 +322,21 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		5B36768CE09798EBB7BFC680 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = io.clazz.InvestmentCockpit.UITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = Cockpit;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
 		};
 		6729A325E0170F730160F549 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -332,7 +463,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "投资驾驶舱";
+				INFOPLIST_KEY_CFBundleDisplayName = "个人财务";
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -353,6 +484,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		5CCE7B9F4AD294330FC34454 /* Build configuration list for PBXNativeTarget "CockpitUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				5B36768CE09798EBB7BFC680 /* Release */,
+				15B62320ECF4A9FAE5A36884 /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		DFD62675F1B975DD18E4F149 /* Build configuration list for PBXNativeTarget "Cockpit" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

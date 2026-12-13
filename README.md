@@ -5,7 +5,7 @@
 
 ## 基本面研究
 
-[iPhone / iPad 离线阅读](ios/README.md)支持查看今日复核、已知持仓、持有逻辑与历史判断。可直接运行内置合成演示，或从桌面导出一个账户的快照。
+[iPhone / iPad 离线阅读](ios/README.md)将个人财务月报、收支、备用金与投资研究放在同一总览。可使用内置合成示例，或打开单独导出的财务与投资文件。
 
 **投资驾驶舱 R1.1** 以公司档案串联研究池、证据、逻辑、已审核估值和持仓复核。先在新目录运行 [A/H 双库合成演练](docs/cli.md#r1-本机演练)，用本机只读 Web 阅读结果。今日页按持仓公司列出反例和待复核项，公司页可查看经营假设、原件和版本变化。需要保存研究时单独开启[本机研究工作台](docs/cli.md#r11-本机研究工作台)。[R1.1 验收记录](docs/acceptance/R1.1.md)覆盖两项估值修复及六个工作包。旧库启用前先看 [v7 备份与恢复](docs/local-data.md#v7-完整恢复演练)。[架构纲领](docs/architecture-charter.md) · [开发设计](docs/core-loop-development-design.md) · [实现与验收状态](docs/research-verification.md#r0r1-交付矩阵)
 

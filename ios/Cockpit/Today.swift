@@ -1,178 +1,224 @@
 import SwiftUI
 
-struct Overview: View {
-    let model: Snapshot
-    @ScaledMetric private var diameter = 97.0
-    @Environment(\.dynamicTypeSize) private var type
-
+struct Scope: View {
+    @Environment(\.colorScheme) private var mode
+    let reading: Reading
     var body: some View {
-        let c = model.coverage
-        let stack =
-            type.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 20)) : AnyLayout(HStackLayout(spacing: 12))
-        VStack(alignment: .leading, spacing: 20) {
-            HStack {
-                Label("持仓研究", systemImage: "square.stack.3d.up")
-                Spacer()
-                Text(Display.label(model.state))
-            }.font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.8))
-            stack {
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(c.revalue.map { String($0) + " 只" } ?? "—")
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+        let model = reading.data
+        VStack(alignment: .leading, spacing: 7) {
+            Label(
+                (reading.mode == .demo ? "合成演示" : reading.preferences.alias.nonempty ?? model.accountRef)
+                    + "   ·   " + model.dateLine, systemImage: "clock"
+            )
+            .readingSecondary()
+            Text(model.holdingLine).foregroundStyle(
+                model.stale || model.state == "unknown" ? Color.warning(mode) : Color.muted(mode))
+        }.font(.footnote).accessibilityElement(children: .combine)
+    }
+}
 
-                    Text(c.revalue == nil ? "重估数量未知" : "待重估证券").font(.headline)
+struct SecurityRow: View {
+    let row: Position
+    let balances: Bool
+    @Environment(\.colorScheme) private var mode
+    var body: some View {
+        HStack(spacing: 12) {
+            let key = row.name == nil ? "?" : row.shareLabel.prefix(1).description
+            Text(key).font(.system(.headline, design: .rounded).weight(.semibold))
+                .foregroundStyle(row.name == nil ? Color.muted(mode) : Color.accent(mode))
+                .frame(width: 38, height: 38).background(
+                    Color.accent(mode).opacity(key == "H" ? 0.14 : 0.07), in: Circle()
+                ).accessibilityHidden(true)
+            Adaptive {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(row.name ?? row.symbol).font(.headline)
+                    Text((row.name == nil ? "" : row.symbol + "  ·  ") + row.marketLabel)
+                        .font(.caption.monospacedDigit()).readingSecondary()
                 }
                 Spacer(minLength: 0)
-                ZStack {
-                    Circle().stroke(.white.opacity(0.15), lineWidth: 7)
-                    if let verified = c.identity, let total = c.known, total > 0 {
-                        Circle().trim(from: 0, to: CGFloat(verified) / CGFloat(total))
-                            .stroke(Color.mintInk, style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                    }
-                    VStack(spacing: 2) {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text(row.statusText).font(.subheadline)
+                    if balances {
                         Text(
-                            c.known.map { (c.identity.map(String.init) ?? "—") + " / " + String($0) } ?? "未知"
-                        )
-                        .font(.system(.headline, design: .rounded)).monospacedDigit().minimumScaleFactor(0.65)
-                        Text("身份已核验").font(.caption2).foregroundStyle(.white.opacity(0.8))
-                    }.padding(7)
-                }.frame(width: diameter, height: diameter)
-            }
-            Rectangle().fill(.white.opacity(0.18)).frame(height: 1)
-            HStack(spacing: 8) {
-                stat("财务已核验", c.financial)
-                stat("有效 L1", c.l1)
-                stat("有效 L2", c.l2)
-            }
-        }.padding(21).foregroundStyle(.white)
-            .background {
-                ZStack {
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.04, green: 0.19, blue: 0.20),
-                            Color(red: 0.06, green: 0.34, blue: 0.29),
-                        ],
-                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Canvas { context, size in
-                        for n in 0..<12 {
-                            let r = CGFloat(n) * 10 + 122
-                            let circle = CGRect(
-                                x: size.width * 0.91 - r, y: size.height * 0.26 - r, width: r * 2,
-                                height: r * 2)
-                            context.stroke(
-                                Path(ellipseIn: circle), with: .color(.white.opacity(0.045)), lineWidth: 1)
-                        }
-                    }
-                }.clipShape(RoundedRectangle(cornerRadius: 25))
-            }
-    }
-
-    private func stat(_ title: String, _ count: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.caption).foregroundStyle(.white.opacity(0.8))
-            Text(count.map(String.init) ?? "—").font(.title3.bold()).monospacedDigit()
-        }.frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-struct Today: View {
-    let model: Snapshot
-    var body: some View {
-        Page {
-            Overview(model: model)
-            Heading(title: "优先复核", detail: "按公司归集")
-            ForEach(model.priorities.indices, id: \.self) { i in
-                let item = model.priorities[i]
-                NavigationLink {
-                    PriorityDetail(item: item, model: model)
-                } label: {
-                    Panel {
-                        HStack {
-                            Text(item.name).font(.headline)
-                            Spacer()
-                            if item.actions["counterexample"] != nil { Tag(label: "重大反例", warning: true) }
-                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(
-                                .secondary)
-                        }
-                        Text(item.summary)
-                            .font(.subheadline).multilineTextAlignment(.leading).lineLimit(3)
-                        Text(item.symbols.joined(separator: "   /   ")).font(.caption.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                }.buttonStyle(.plain)
-            }
-            if model.priorities.isEmpty {
-                EmptyCard(title: "没有已登记的公司事项", detail: "监控覆盖有限，仍需结合最新资料核对。")
-            }
-            let missing = model.positions.filter { $0.name == nil }
-            if !missing.isEmpty {
-                NavigationLink {
-                    Positions(model: model, filter: .unidentified)
-                } label: {
-                    Panel {
-                        HStack {
-                            Label("身份待核验", systemImage: "person.crop.circle.badge.questionmark").font(
-                                .headline)
-                            Spacer()
-                            Text(String(missing.count) + " 只").foregroundStyle(.secondary)
-                            Image(systemName: "chevron.right").font(.caption)
-                        }
-                    }
-                }.buttonStyle(.plain)
-            }
-            if let margin = model.coverage.margin, margin > 0 {
-                Text("另有 \(margin) 只证券仅需更新安全边际。").font(.subheadline)
-            }
-            Heading(title: "账户状态", detail: model.snapshotDate ?? "日期未知")
-            Panel {
-                Pair(
-                    key: model.nav == nil ? "账户净值" : "账户净值 · CNY",
-                    value: model.includesBalances ? Display.number(model.nav) : "未导出")
-                Limits(values: model.limitations)
-                Pair(key: "账本截止", value: Display.timestamp(model.ledgerCutoff))
-            }
-            Text("只统计快照内的已知持仓。监控覆盖有限，数据不会自动更新。所有时间按上海时区显示。")
-                .font(.footnote).foregroundStyle(.secondary)
-        }.navigationTitle("今日")
-    }
-}
-
-struct PriorityDetail: View {
-    let item: Snapshot.Priority
-    let model: Snapshot
-    var body: some View {
-        Page {
-            if !item.notes.isEmpty || !item.actions.isEmpty {
-                Heading(title: "复核依据")
-                Panel {
-                    ForEach(item.notes.indices, id: \.self) { i in Text(item.notes[i]) }
-                    ForEach(item.actions.keys.sorted(), id: \.self) { action in
-                        Pair(
-                            key: Display.label(action),
-                            value: item.actions[action, default: []].joined(separator: " · "))
+                            Display.amount(row.quantity, "股") + " · "
+                                + Display.number(row.weight, ratio: true)
+                        ).font(.caption.monospacedDigit()).readingSecondary()
+                    } else if let c = row.currency {
+                        Text(c).font(.caption.monospacedDigit()).readingSecondary()
                     }
                 }
             }
-            if !item.changes.isEmpty {
-                Heading(title: "与上次冻结复核对照")
-                Panel {
-                    ForEach(item.changes.indices, id: \.self) { i in
-                        let change = item.changes[i]
-                        Text(change.summary).font(.subheadline.bold())
-                        if !change.symbols.isEmpty {
-                            Text(change.symbols.joined(separator: " · ")).font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
+        }.frame(minHeight: 72).padding(.vertical, 3).contentShape(Rectangle())
+            .multilineTextAlignment(.leading).accessibilityElement(children: .combine)
+    }
+}
+
+struct TaskLink: View {
+    let company: Issuer
+    var body: some View {
+        NavigationLink {
+            CompanyDetail(company: company)
+        } label: {
+            Tappable {
+                Text(company.name).font(.headline)
+                Text(company.heading)
+                Text(company.impact).font(.subheadline).readingSecondary()
+            }
+        }.buttonStyle(.plain)
+    }
+}
+
+struct Review: View {
+    @EnvironmentObject private var reader: Reader
+    let reading: Reading
+    @State private var scope = 0
+    var body: some View {
+        let model = reading.data
+        let tasks = model.tasks
+        Page {
+            Choices(titles: ["待办", "资料缺口", "我的便签"], selection: $scope)
+            switch scope {
+            case 0:
+                if let f = reader.desk?.finance {
+                    if f.coverage != "complete" || !f.reconciled {
+                        NavigationLink {
+                            BalanceSheet(finance: f)
+                        } label: {
+                            Tappable {
+                                Text(f.monthLabel + "账目待核对").font(.headline)
+                                Text(f.dateLabel).readingSecondary()
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                    if !f.payments.isEmpty || f.safetyGap {
+                        NavigationLink {
+                            Reserves(finance: f)
+                        } label: {
+                            Tappable {
+                                Text("预留付款与备用金").font(.headline)
+                                Text("截至 " + f.dateLabel + "  ·  " + String(f.payments.count) + " 笔预留款").font(
+                                    .subheadline
+                                ).readingSecondary()
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                    Divider()
+                }
+                Heading(title: "投资复核")
+                Scope(reading: reading)
+                if model.decisions.isEmpty { Notice(text: "没有待复核的公司") }
+                ForEach(model.decisions) { company in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(company.changesJudgment ? "持有理由" : company.valuationAction ? "估值" : "公司研究").font(
+                            .footnote
+                        ).readingSecondary()
+                        TaskLink(company: company)
+                        if company.changesJudgment && company.valuationAction {
+                            Text(company.action).font(.subheadline)
                         }
+                        Handoff(company: company, selected: nil)
+                    }
+                    Divider()
+                }
+            case 1:
+                if model.limitations.isEmpty && model.unmapped.isEmpty
+                    && !tasks.contains(where: {
+                        $0.gapsOnly
+                            || $0.item?.actions.keys.contains(where: {
+                                $0.hasPrefix("missing_") || $0.hasPrefix("verify")
+                            }) == true
+                    })
+                {
+                    Notice(text: "没有已知的资料缺口。")
+                }
+                ForEach(model.unmapped.indices, id: \.self) { i in
+                    let row = model.unmapped[i]
+                    NavigationLink {
+                        IdentityGap(row: row, reading: reading)
+                    } label: {
+                        Tappable {
+                            Text(row.symbol).font(.headline)
+                            Text("公司身份待核实").font(.subheadline)
+                        }
+                    }.buttonStyle(.plain)
+                }
+                ForEach(tasks.filter(\.gapsOnly)) { company in TaskLink(company: company) }
+                ForEach(
+                    tasks.filter {
+                        !$0.gapsOnly
+                            && $0.item?.actions.keys.contains(where: {
+                                $0.hasPrefix("missing_") || $0.hasPrefix("verify")
+                            }) == true
+                    }
+                ) { company in
+                    NavigationLink {
+                        CompanyDetail(company: company, section: 2)
+                    } label: {
+                        Tappable {
+                            Text(company.name)
+                            Text("核对缺少的资料").font(.subheadline)
+                        }
+                    }.buttonStyle(.plain)
+                }
+                if !model.limitations.isEmpty {
+                    Heading(title: "账户与持仓")
+                    Limits(values: model.limitations)
+                    Button("资料详情") { reader.presented = true }.frame(minHeight: 44)
+                }
+            default:
+                NotebookList(reading: reading)
+            }
+            NavigationLink {
+                History(model: model)
+            } label: {
+                RowGroup {
+                    Tappable {
+                        Text("复核历史").font(.headline)
+                        Text("最近 \(model.history.count) 份，共 \(model.historyTotal) 份").font(.subheadline)
+                            .readingSecondary()
                     }
                 }
+            }.buttonStyle(.plain)
+        }.navigationTitle("复核")
+    }
+}
+
+struct History: View {
+    let model: Snapshot
+    var body: some View {
+        Page {
+            Text("最近 \(model.history.count) 份，共 \(model.historyTotal) 份").font(.subheadline)
+            if model.history.isEmpty { Notice(text: "还没有复核记录") }
+            ForEach(model.history.indices, id: \.self) { i in
+                let entry = model.history[i]
+                NavigationLink {
+                    Page {
+                        Text("保存时的判断").font(.title2.bold())
+                        Pair(key: "保存时间", value: Display.timestamp(entry.recordedAt))
+                        Pair(key: "研究截至", value: Display.timestamp(entry.cutoff))
+                        Pair(key: "持仓日期", value: entry.snapshotDate ?? "未知")
+                        Limits(values: entry.limitations)
+                        ForEach(entry.positions.indices, id: \.self) { j in
+                            let row = entry.positions[j]
+                            Divider()
+                            Text(row.symbol).font(.headline.monospacedDigit())
+                            Text(row.thesisStatus.map(Display.label) ?? "未记录判断")
+                            if let title = row.thesisTitle { Text(title).bold() }
+                            Text(row.thesisReason ?? "当时的持有理由未导出。").readingSecondary()
+                            Limits(values: row.limitations)
+                            if let version = row.boundVersion {
+                                DisclosureGroup("当时采用的版本") { Text(row.primary?.label ?? "v\(version)") }
+                            }
+                        }
+                    }.navigationTitle("历史复核")
+                } label: {
+                    Tappable {
+                        Text(Display.timestamp(entry.recordedAt)).font(.headline)
+                        Text("记录了 \(entry.positions.count) 只证券").font(.subheadline).readingSecondary()
+                    }
+                }.buttonStyle(.plain)
+                Divider()
             }
-            Heading(title: "受影响的证券")
-            PositionLinks(
-                positions: model.positions.filter { item.symbols.contains($0.symbol) },
-                balances: model.includesBalances)
-            Text("请回到本机研究工作台核对原文、更新判断并确认保存。").font(.footnote).foregroundStyle(.secondary)
-        }.navigationTitle(item.name)
+        }.navigationTitle("已保存的记录")
     }
 }

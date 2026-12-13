@@ -13,7 +13,7 @@ struct ReaderTests {
         let changesOnly = Snapshot.Priority(
             name: "演示", symbols: ["000001"], notes: [], actions: [:],
             changes: [.init(kind: "l2", before: "review", after: "usable", title: nil, symbols: ["000001"])])
-        precondition(changesOnly.summary == "L2 · 待复核 → 有效")
+        precondition(changesOnly.summary == "情景估值 · 待复核 → 有效")
         precondition(d.priorities[0].changes.first?.summary.contains("有证据支持 → 受挑战") == true)
         precondition(d.positions.filter { PositionFilter.unidentified.includes($0) }.count == 1)
         precondition(d.positions.filter { $0.matches(".hk") }.count == 1)
@@ -43,7 +43,7 @@ struct ReaderTests {
             precondition(bad != original && (try? Snapshot.decode(Data(bad.utf8))) == nil, key)
         }
         let exports = try args.dropFirst(2).map { try Snapshot.read(from: URL(fileURLWithPath: $0)) }
-        precondition(exports.count == 4)
+        precondition(exports.count == 6)
         let current = exports[0]
         let balances = exports[1]
         let missing = exports[2]
@@ -56,7 +56,187 @@ struct ReaderTests {
         precondition(earlier.coverage.l2 == 2 && earlier.history.isEmpty)
         precondition(
             earlier.positions[0].scenarios[1].price.usable && !current.positions[0].scenarios[1].price.usable)
-        print("Read four CLI snapshots including the cutoff before the counterexample")
+
+        let backupDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: backupDir) }
+        let store = Notebook(directory: backupDir)
+        let reader = Reader(store: store)
+        try reader.restore()
+        precondition(reader.current == nil)
+        let legacy = try Data(contentsOf: sample)
+        let files = try args.dropFirst(2).map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+        precondition(!d.watchIncluded && d.issuers.count == 1 && d.decisions.count == 1)
+        precondition(d.decisions.first?.heading == "出货量低于预期")
+        precondition(d.decisions.first?.changesJudgment == true)
+        precondition(d.positions[1].scenarios[1].margin.value == "0")
+        precondition(d.positions[0].needsNewValue && d.positions[1].needsNewValue)
+        precondition(d.issuers[0].matches("出货") && d.issuers[0].matches("00001.HK"))
+        let split = original.replacingOccurrences(
+            of: "\"priorities\": [", with: "\"priorities\": [], \"omitted\": [")
+        let unlinked = try Snapshot.decode(Data(split.utf8))
+        precondition(unlinked.issuers.count == 2)  // same name, no explicit grouping
+        precondition(current.schemaVersion == 2 && current.issuers.count == 1 && current.tasks.count == 1)
+        precondition(current.issuers[0].subjects.count == 1)
+        precondition(current.positions[0].scenarioContext?.run != current.positions[1].scenarioContext?.run)
+        precondition(current.positions[0].scenarioContext?.quote?.price == "20")
+        precondition(current.positions[1].scenarioContext?.quote?.price == "11")
+        precondition(current.history[0].positions[0].thesisTitle == "Synthetic growth")
+        precondition(current.history[0].positions[0].thesisStatus == "supported")
+        precondition(current.positions[0].theses[0].status == "challenged")
+        precondition(earlier.positions[0].rangeValid)
+        precondition(current.positions[0].theses[0].sources?.first?.link == nil)
+        let tracked = exports[4]
+        precondition(tracked.watchIncluded && tracked.positions.isEmpty && tracked.issuers.count == 1)
+        precondition(!tracked.issuers[0].owned && tracked.issuers[0].matches("Synthetic growth"))
+        precondition(exports[5].schemaVersion == 1 && exports[5].history[0].positions[0].thesisTitle == nil)
+        precondition(!exports[5].watchIncluded)
+        // Recreate the market-only invalidation shape without changing any fair price.
+        let record = try JSONSerialization.jsonObject(with: files[3]) as! [String: Any]
+        var listing = (record["positions"] as! [[String: Any]])[0]
+        var cases = listing["scenarios"] as! [[String: Any]]
+        var oldMargin = cases[1]["margin"] as! [String: Any]
+        oldMargin["usable"] = false
+        oldMargin["reasons"] = ["new_market_data"]
+        cases[1]["margin"] = oldMargin
+        listing["scenarios"] = cases
+        listing["l2"] = "review"
+        let margin = try JSONDecoder().decode(
+            Position.self, from: JSONSerialization.data(withJSONObject: listing))
+        var empty = try JSONSerialization.jsonObject(with: files[2]) as! [String: Any]
+        empty["state"] = "empty"
+        empty["coverage"] = Dictionary(
+            uniqueKeysWithValues: ["known", "l1", "l2", "revalue", "margin", "identity", "financial"].map {
+                ($0, 0)
+            })
+        empty["limitations"] = [String]()
+        empty["snapshotDate"] = "2025-01-03"
+        empty["holdingsAsOf"] = "2025-01-03"
+        let verifiedEmpty = try Snapshot.decode(JSONSerialization.data(withJSONObject: empty))
+        precondition(
+            verifiedEmpty.state == "empty" && verifiedEmpty.coverage.known == 0
+                && missing.coverage.known == nil)
+        precondition(margin.marginOnly && margin.rangeValid && !margin.needsNewValue)
+        precondition(Display.amount("0", "元") == "0 元" && Display.amount(nil, "元") == "未知")
+        try reader.install(legacy, mode: .demo)
+        try reader.edit("demo only", company: d.issuers[0], selected: nil, original: nil)
+        precondition(!store.exists)
+        try reader.install(legacy, mode: .retained)
+        precondition(reader.current!.notes.isEmpty)
+        try reader.edit("legacy", company: d.issuers[0], selected: nil, original: nil)
+        let old = reader.current!.notes[0]
+        try reader.install(files[0], mode: .retained)
+        let company = current.issuers[0]
+        precondition(reader.current!.notes.isEmpty && reader.current!.archive.notes.count == 1)
+        precondition(!reader.current!.matches(old, company))
+        try reader.modify { $0.settings[current.accountScope!] = Preferences(alias: "合成账户", hidden: true) }
+        try reader.edit("核对回款", company: company, selected: company.rows[0], original: nil)
+        let note = reader.current!.notes[0]
+        precondition(note.summary.contains("合成账户") && note.summary.contains("核对回款"))
+        precondition(note.summary.contains("volume fell") && note.summary.contains("2025-01-03"))
+        precondition(note.summary.contains("000001") && note.summary.contains("00001.HK"))
+        try reader.markCopied([note])
+        precondition(reader.current!.notes[0].copied != nil)
+        precondition(reader.current!.data.tasks.count == 1 && reader.current!.archive.bytes == files[0])
+        try reader.install(files[1], mode: .retained)
+        precondition(!reader.current!.visibleBalances && reader.current!.matches(note, balances.issuers[0]))
+        let savedData = try Data(contentsOf: store.url)
+        for bad in [
+            Data("{}".utf8), Data("{\"schemaVersion\":3}".utf8),
+            Data(repeating: 0, count: Snapshot.limit + 1),
+        ] {
+            do {
+                try reader.install(bad, mode: .retained)
+                preconditionFailure("invalid import accepted")
+            } catch is Snapshot.ImportError {}
+            let existing = try Data(contentsOf: store.url)
+            precondition(existing == savedData && reader.current!.notes.count == 1)
+        }
+        try reader.install(files[3], mode: .temporary)
+        try reader.edit("temporary", company: earlier.issuers[0], selected: nil, original: nil)
+        precondition(reader.current!.notes.count == 1 && reader.current!.notes[0].text == "temporary")
+        let restored = Reader(store: store)
+        try restored.restore()
+        precondition(restored.current!.archive.bytes == files[1] && restored.current!.notes[0].copied != nil)
+        precondition(restored.current!.preferences.alias == "合成账户")
+        try restored.install(files[3], mode: .retained)
+        precondition(
+            !restored.current!.matches(note, earlier.issuers[0]) && restored.current!.archive.notes.count == 2
+        )
+        try restored.clear()
+        precondition(
+            !store.exists && restored.current == nil && FileManager.default.fileExists(atPath: sample.path))
+        print("v1/v2 scope, financial display, handoff, cold start and import isolation passed")
+
+        let june = try Data(
+            contentsOf: sample.deletingLastPathComponent().appendingPathComponent("June.json"))
+        let f = try Finance.decode(june)
+        precondition(f.synthetic && f.net == 2_425_000 && f.cashChange == 270000 && f.surplus == 380000)
+        precondition(f.payments[0].amount == 95000 && f.months == "4.86" && f.investmentChange == -10000)
+        precondition(Finance.yuan(0, hidden: false) == "¥0" && Finance.yuan(nil, hidden: false) == "待核对")
+        precondition(Finance.yuan(-1, hidden: false) == "−¥0.01" && Finance.yuan(1, hidden: true) == "••••")
+        precondition(Finance.yuan(2_425_000, hidden: false) == "¥24,250")
+        try restored.install([june, files[1]], mode: .retained)
+        precondition(restored.desk!.tabs == [.overview, .spending, .positions, .research, .review])
+        precondition(restored.desk!.hidden && !restored.current!.visibleBalances)
+        precondition(restored.current!.data.nav == nil && restored.desk!.finance?.net == 2_425_000)
+        precondition(restored.current!.data.snapshotDate != f.asOf)
+        precondition(restored.desk!.queue == 1)
+        try restored.conceal(false)
+        precondition(restored.current!.visibleBalances && !restored.desk!.hidden)
+        try restored.edit("Does volume recover?", company: company, selected: nil, original: nil)
+        let output = restored.current!.notes.first!.summary
+        precondition(
+            !output.contains("24,250") && !output.contains("2425000") && !output.contains("2026-06-30"))
+        let savedDesk = try Data(contentsOf: store.url)
+        func changed(_ updates: [String: Any]) throws -> Data {
+            var copy = try JSONSerialization.jsonObject(with: june) as! [String: Any]
+            for (k, v) in updates { copy[k] = v }
+            return try JSONSerialization.data(withJSONObject: copy)
+        }
+        for delta: [String: Any] in [
+            ["net": 0], ["currency": "USD"], ["asOf": "2026-02-30"], ["asOf": "2026-04-30"],
+            ["cashChange": 0], ["transferCash": 0], ["expenses": []], ["reserved": 0], ["safetyGap": true],
+            ["unexplained": 1], ["investmentChange": 0], ["coverage": "partial"], ["net": NSNull()],
+            ["months": "nan"], ["contract": "personal-finance.mobile.v2"], ["income": 2.25],
+            ["payments": [["due": "2026-07-45", "amount": 95000]]],
+        ] {
+            let invalid = try changed(delta)
+            precondition((try? Finance.decode(invalid)) == nil)
+        }
+        for bad in [
+            [june, june], [files[1], files[1]], [june, files[1], files[0]], [june, Data()],
+            [files[1], try changed(["net": 1])],
+        ] {
+            do {
+                try restored.install(bad, mode: .retained)
+                preconditionFailure("invalid pairing")
+            } catch is Snapshot.ImportError {}
+            let original = try Data(contentsOf: store.url)
+            precondition(original == savedDesk && restored.current!.notes.count == 1)
+        }
+        let missingTotals = try changed([
+            "net": NSNull(), "assets": NSNull(), "debt": NSNull(), "securities": NSNull(),
+            "brokerCash": NSNull(), "brokerDebt": NSNull(), "netChange": NSNull(),
+            "investmentChange": NSNull(), "revaluation": NSNull(), "unexplained": NSNull(),
+            "coverage": "partial", "safetyGap": true, "months": NSNull(),
+        ])
+        try restored.install(missingTotals, mode: .temporary)
+        precondition(
+            restored.desk!.finance?.net == nil && restored.current == nil
+                && restored.desk!.finance?.monthly == 371667)
+        precondition(restored.desk!.tabs == [.overview, .spending, .assets])
+        try restored.restore()
+        precondition(
+            restored.desk!.finance?.net == f.net && restored.current!.notes.count == 1
+                && !restored.desk!.hidden)
+        try restored.install(legacy, mode: .temporary)
+        precondition(restored.desk?.finance == nil && restored.desk!.tabs.count == 4)
+        try restored.install(june, mode: .retained)
+        try restored.restore()
+        precondition(restored.current == nil && restored.desk?.finance?.net == f.net)
+        try restored.clear()
+        precondition(!store.exists && restored.desk == nil)
+        print("Household, cash bridge, privacy, restore and mixed file checks passed")
         print("Swift snapshot, presentation and invalid input checks passed")
     }
 }

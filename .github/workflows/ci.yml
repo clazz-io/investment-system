@@ -32,7 +32,18 @@ jobs:
         env:
           REQUIRE_IOS_BUILD: '1'
           RUN_IPHONE_SIMULATOR: '1'
+          RUN_READING_FLOW: '1'
         run: bash ios/verify.sh
+      - name: Save synthetic simulator acceptance evidence
+        if: always() && matrix.os == 'macos-latest' && matrix.python == '3.13'
+        uses: actions/upload-artifact@v4
+        with:
+          name: synthetic-reading-flow
+          retention-days: 3
+          path: |
+            ios/build/synthetic-flow/review.mp4
+            ios/build/synthetic-flow/stills/*.png
+            ios/build/synthetic-flow/stills/manifest.json
 
   web:
     runs-on: ubuntu-latest

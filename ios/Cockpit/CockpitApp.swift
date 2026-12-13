@@ -19,181 +19,411 @@ import UniformTypeIdentifiers
     }
 #endif
 
-struct CockpitRoot: View {
-    @Environment(\.colorScheme) private var mode
+struct Shield: ViewModifier {
     @Environment(\.scenePhase) private var phase
-    @State private var snapshot: Snapshot?
-    @State private var session = UUID()
-    @State private var sample = true
-    @State private var picking = false
-    @State private var source = false
-    @State private var pickAfterDismiss = false
-    @State private var loading = false
-    @State private var error = ""
-    @State private var failed = false
-    @State private var active = 0
-
-    var body: some View {
-        ZStack {
-            if let model = snapshot {
-                TabView(selection: $active) {
-                    tab(model) { Today(model: model) }
-                        .tabItem { Label("今日", systemImage: "sun.max") }.tag(0)
-                    tab(model) { Positions(model: model) }
-                        .tabItem { Label("持仓", systemImage: "rectangle.stack") }.tag(1)
-                    tab(model) { Research(model: model) }
-                        .tabItem { Label("研究", systemImage: "text.book.closed") }.tag(2)
-                    tab(model) { History(model: model) }
-                        .tabItem { Label("复核", systemImage: "clock.arrow.circlepath") }.tag(3)
-                }.id(session).privacySensitive(!sample)
-            } else if !loading {
-                VStack(spacing: 20) {
-                    Mark().frame(width: 80, height: 80).clipShape(RoundedRectangle(cornerRadius: 20))
-                    Text("投资驾驶舱").font(.title.bold())
-                    Button("打开快照") { picking = true }.buttonStyle(.borderedProminent)
-                    Button("查看合成演示") { loadSample() }
-                }
-            }
-            if loading {
-                ProgressView("正在读取快照").padding(28).background(
-                    .regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-            }
+    func body(content: Content) -> some View {
+        content.privacySensitive().overlay {
             #if os(iOS)
-                if !sample && phase != .active {
-                    Color.pine.ignoresSafeArea()
-                    Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.white)
+                if phase != .active {
+                    ZStack {
+                        Color(red: 0.07, green: 0.11, blue: 0.18).ignoresSafeArea()
+                        Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(.white)
+                    }
                 }
             #endif
         }
-        .tint(.accent(mode))
-        .task { if snapshot == nil { loadSample() } }
-        .sheet(
-            isPresented: $source,
-            onDismiss: {
-                if pickAfterDismiss {
-                    pickAfterDismiss = false
-                    picking = true
-                }
-            }
-        ) {
-            if let model = snapshot {
-                SnapshotSource(model: model, sample: sample) {
-                    pickAfterDismiss = true
-                    source = false
-                } reset: {
-                    source = false
-                    loadSample()
-                }
-                #if os(iOS)
-                    .privacySensitive(!sample)
-                    .overlay {
-                        if !sample && phase != .active { Color.pine.ignoresSafeArea() }
-                    }
-                #endif
-                #if os(macOS)
-                    .frame(width: 400, height: 560)
-                #endif
-            }
-        }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.json], allowsMultipleSelection: false) {
-            selection in
-            do {
-                guard let url = try selection.get().first else { return }
-                load(url, sample: false)
-            } catch {
-                if (error as NSError).code != NSUserCancelledError { report(error) }
-            }
-        }
-        .alert("未切换快照", isPresented: $failed) {
-            Button("知道了", role: .cancel) {}
-        } message: {
-            Text(error)
-        }
-    }
-
-    private func tab<Content: View>(_ model: Snapshot, @ViewBuilder content: () -> Content) -> some View {
-        NavigationStack {
-            content()
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    Button {
-                        source = true
-                    } label: {
-                        HStack(spacing: 9) {
-                            Mark().frame(width: 28, height: 28).clipShape(RoundedRectangle(cornerRadius: 7))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(sample ? "合成演示" : "离线快照 · " + model.accountRef)
-                                    .font(.caption.weight(.semibold))
-                                Text(Display.timestamp(model.asOf) + " 截止")
-                                    .font(.caption2).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Label("切换快照", systemImage: "folder").font(.caption.weight(.medium))
-                        }.contentShape(Rectangle()).padding(.horizontal, 19).padding(.vertical, 9)
-                            .background(Color.canvas(mode))
-                    }.buttonStyle(.plain).disabled(loading)
-                }
-        }
-    }
-
-    private func loadSample() {
-        guard let file = Bundle.main.url(forResource: "Sample", withExtension: "json") else {
-            report(Snapshot.ImportError.invalid)
-            return
-        }
-        load(file, sample: true)
-    }
-
-    private func load(_ url: URL, sample isDemo: Bool) {
-        guard !loading else { return }
-        loading = true
-        Task {
-            defer { loading = false }
-            do {
-                let next = try await Task.detached(priority: .userInitiated) { try Snapshot.read(from: url) }
-                    .value
-                active = 0
-                snapshot = next
-                sample = isDemo
-                session = UUID()
-            } catch { report(error) }
-        }
-    }
-
-    private func report(_ cause: Error) {
-        error = (cause as? Snapshot.ImportError)?.errorDescription ?? "文件无法打开，请检查本地文件权限。"
-        failed = true
     }
 }
 
-struct SnapshotSource: View {
+extension View {
+    func privateSheet() -> some View {
+        self.modifier(Shield())
+            #if os(macOS)
+                .frame(width: 430, height: 580)
+            #endif
+    }
+}
+
+struct CockpitRoot: View {
+    @StateObject private var reader: Reader
+    init() {
+        #if DEBUG && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-cockpitUITest") {
+                let dir = URL.applicationSupportDirectory.appendingPathComponent("SyntheticUITests")
+                _reader = StateObject(wrappedValue: Reader(store: Notebook(directory: dir)))
+                return
+            }
+        #endif
+        _reader = StateObject(wrappedValue: Reader())
+    }
+    @Environment(\.colorScheme) private var mode
+    @State private var picking = false
+    @State private var pending: ReadingMode?
+    @State private var choice = false
+    @State private var started = false
+    @State private var reset = false
+    @State private var showDemo = false
+    var body: some View {
+        ZStack {
+            if let desk = reader.desk {
+                #if os(macOS)
+                    DesktopTabs(desk: desk).id(reader.session).disabled(reader.busy)
+                #else
+                    TabView(selection: $reader.active) {
+                        ForEach(desk.tabs.indices, id: \.self) { i in
+                            let section = desk.tabs[i]
+                            tab { Landing(section: section, desk: desk) }
+                                .tabItem { Label(section.rawValue, systemImage: section.icon) }
+                                .badge(section == .review ? desk.queue : 0).tag(i)
+                        }
+                    }.id(reader.session).disabled(reader.busy)
+                #endif
+            } else if started && !reader.busy {
+                welcome
+            }
+            if reader.busy || !started {
+                ProgressView("正在打开资料").padding(24).background(
+                    .regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }.tint(.accent(mode))
+            .modifier(Shield())
+            .task {
+                guard !started else { return }
+                reader.perform { try reader.restore() }
+                started = true
+            }
+            .sheet(
+                isPresented: $reader.presented,
+                onDismiss: {
+                    if let mode = pending {
+                        pick(mode)
+                    } else if showDemo {
+                        showDemo = false
+                        demo()
+                    }
+                }
+            ) {
+                if let desk = reader.desk {
+                    SourceSettings(
+                        desk: desk,
+                        open: { mode in
+                            pending = mode
+                            reader.presented = false
+                        },
+                        demo: {
+                            showDemo = true
+                            reader.presented = false
+                        }
+                    )
+                    .privateSheet()
+                }
+            }
+            .confirmationDialog("如何打开这份资料？", isPresented: $choice, titleVisibility: .visible) {
+                Button("导入并保留在本机") { pick(.retained) }
+                Button("仅本次查看") { pick(.temporary) }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("可同时选择一份财务月报和一份投资资料。保留后会替换原来的文件，便签仍在。")
+            }
+            .fileImporter(isPresented: $picking, allowedContentTypes: [.json], allowsMultipleSelection: true)
+        { result in
+            let target = pending
+            pending = nil
+            do {
+                let urls = try result.get()
+                guard let target, !urls.isEmpty else { return }
+                load(urls, mode: target)
+            } catch {
+                if (error as NSError).code != NSUserCancelledError { reader.problem = "无法打开文件。请检查文件权限。" }
+            }
+        }.alert(
+            "无法打开资料",
+            isPresented: Binding(get: { reader.problem != nil }, set: { if !$0 { reader.problem = nil } })
+        ) {
+            Button("知道了", role: .cancel) {}
+        } message: {
+            Text(reader.problem ?? "")
+        }
+            .environmentObject(reader)
+    }
+
+    private var welcome: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                Spacer(minLength: 214)
+                Text("个人财务").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                Text("查看收支、资产和投资研究")
+                    .font(.title3).readingSecondary().lineSpacing(5)
+                Button {
+                    choice = true
+                } label: {
+                    ActionLabel(text: "打开文件")
+                }.buttonStyle(.plain).padding(.top, 16)
+                Button("查看示例") { demo() }.buttonStyle(.borderless).frame(minHeight: 44)
+                    .accessibilityIdentifier("demo")
+                Divider()
+                DisclosureGroup("怎么导入？") { Text("在「文件」中选中电脑导出的财务月报和投资资料。可以只选一份，也可以两份一起打开。") }
+                    .font(.subheadline).readingSecondary()
+                if reader.store.exists {
+                    Button("清除本机资料和便签", role: .destructive) { reset = true }
+                        .confirmationDialog("清除本机资料和全部便签？", isPresented: $reset, titleVisibility: .visible) {
+                            Button("清除", role: .destructive) { reader.perform { try reader.clear() } }
+                        }
+                }
+            }.frame(maxWidth: 460).padding(28).frame(maxWidth: .infinity)
+        }.background {
+            ZStack(alignment: .top) {
+                Color.canvas(mode)
+                Facade(prominent: true).frame(height: 420)
+            }.ignoresSafeArea()
+        }.disabled(reader.busy)
+    }
+
+    private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        NavigationStack {
+            content().toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        pending = nil
+                        reader.presented = true
+                    } label: {
+                        Label("资料与账户", systemImage: "slider.horizontal.3").frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityIdentifier("account")
+                }
+            }
+        }
+    }
+    private func pick(_ mode: ReadingMode) {
+        #if DEBUG && targetEnvironment(simulator)
+            // In a UI test, replace only the system file picker. Never touch a retained user archive.
+            if ProcessInfo.processInfo.arguments.contains("-cockpitUITest") {
+                pending = nil
+                let bad = ProcessInfo.processInfo.arguments.contains("-invalidFile")
+                let url =
+                    bad
+                    ? Bundle.main.bundleURL.appendingPathComponent("Info.plist")
+                    : Bundle.main.url(forResource: "Sample", withExtension: "json")
+                if let url { load([url], mode: mode) }
+                return
+            }
+        #endif
+        pending = mode
+        picking = true
+    }
+    private func demo() {
+        guard let file = Bundle.main.url(forResource: "Sample", withExtension: "json"),
+            let june = Bundle.main.url(forResource: "June", withExtension: "json")
+        else {
+            reader.problem = "找不到演示资料。"
+            return
+        }
+        load([file, june], mode: .demo)
+    }
+    private func load(_ urls: [URL], mode: ReadingMode) {
+        guard !reader.busy else { return }
+        reader.busy = true
+        Task {
+            defer { reader.busy = false }
+            do {
+                guard urls.count <= 2 else { throw Snapshot.ImportError.selection }
+                let data = try await Task.detached(priority: .userInitiated) {
+                    try urls.map { try Snapshot.bytes(from: $0) }
+                }
+                .value
+                try reader.install(data, mode: mode)
+            } catch {
+                reader.problem = (error as? Snapshot.ImportError)?.errorDescription ?? "文件无法读取。请检查权限或重新导出。"
+            }
+        }
+    }
+}
+
+struct SourceSettings: View {
+    @EnvironmentObject private var reader: Reader
     @Environment(\.dismiss) private var dismiss
-    let model: Snapshot
-    let sample: Bool
-    let open: () -> Void
-    let reset: () -> Void
+    let desk: Desk
+    let open: (ReadingMode) -> Void
+    let demo: () -> Void
+    @State private var alias = ""
+    @State private var failed = false
+    @State private var removing = false
+    @State private var hidden = false
 
     var body: some View {
         NavigationStack {
-            Page {
-                Panel {
-                    Tag(label: sample ? "合成演示" : "外部文件 · 仅本次会话")
-                    Pair(key: "账户", value: model.accountRef)
-                    Pair(key: "研究截止", value: Display.timestamp(model.asOf))
-                    Pair(key: "持仓快照", value: model.snapshotDate ?? "未知")
-                    Pair(key: "资金与股数", value: model.includesBalances ? "已包含" : "未导出")
+            Form {
+                Section(desk.mode.rawValue) {
+                    if let f = desk.finance {
+                        Pair(key: f.synthetic ? "财务示例" : "个人财务", value: f.dateLabel + " · " + f.statusLabel)
+                    }
+                    if desk.finance != nil || desk.investment?.data.includesBalances == true {
+                        Toggle("隐藏数量和金额", isOn: $hidden).onChange(of: hidden) { _, _ in save() }
+                    }
                 }
-                Button(action: open) {
-                    Label("从文件打开快照", systemImage: "folder").frame(maxWidth: .infinity)
-                }.buttonStyle(.borderedProminent).controlSize(.large)
-                if !sample {
-                    Button("清除当前快照并返回演示", role: .destructive, action: reset)
-                        .buttonStyle(.bordered)
+                if let reading = desk.investment {
+                    let model = reading.data
+                    let c = model.coverage
+                    Section("投资 · " + model.accountRef) {
+                        Text(model.dateLine)
+                        Text(model.holdingLine)
+                        if let date = model.generatedAt { Text("导出于 " + Display.timestamp(date)) }
+                        if let age = Display.age(model.asOf) { Text("研究资料来自\(age)，不含此后的变化。") }
+                        Text("持仓日与研究日期分别记录，时间为上海时间。").font(.footnote)
+                        if desk.mode != .demo {
+                            TextField("账户别名", text: $alias).onSubmit { save() }
+                            if alias != reading.preferences.alias { Button("保存别名") { save() } }
+                        }
+                        if !model.includesBalances {
+                            Text("未导出金额和数量").readingSecondary()
+                        }
+                    }
+                    Section("持仓资料") {
+                        Pair(key: "公司身份已确认", value: count(c.identity))
+                        Pair(key: "财务资料已核验", value: count(c.financial))
+                        Pair(key: "基础指标可用", value: count(c.l1))
+                        Pair(key: "情景估值可用", value: count(c.l2))
+                        Limits(values: model.limitations)
+                    }
                 }
-                Text("在桌面导出").font(.headline)
-                Text("使用 ledger research mobile-export 生成快照，通过个人设备间的安全方式传输，再选择 JSON 文件。只打开自己导出的文件。")
-                Text("离线只读。导入内容只在内存中保留，切换或退出进程后不再保留。原文件仍由你管理。")
-            }.font(.subheadline).navigationTitle("数据来源")
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+                Section("打开文件") {
+                    Button("导入并保留在本机") { open(.retained) }
+                    Button("仅本次查看") { open(.temporary) }
+                    if desk.mode != .retained && reader.store.exists {
+                        Button("回到已保留的资料") {
+                            perform {
+                                try reader.restore()
+                                dismiss()
+                            }
+                        }
+                    }
+                    if desk.mode != .demo { Button("查看示例", action: demo) }
+                    Text("同时选中财务月报和投资资料，就能在总览一起看。保留时会替换上次选的全部文件，便签仍在。").font(.footnote)
+                }
+                Section {
+                    if desk.mode != .retained {
+                        Button("结束本次查看") {
+                            perform {
+                                try reader.restore()
+                                dismiss()
+                            }
+                        }
+                    }
+                    if reader.store.exists {
+                        Button("清除本机资料和便签", role: .destructive) { removing = true }
+                    }
+                } footer: {
+                    Text("清除会移除 App 保留的快照、全部账户的便签和偏好。原文件与云盘副本不受影响。")
+                }
+            }.formStyle(.grouped).navigationTitle("资料与账户")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) { Button("完成") { save(close: true) } }
+                }
+                .confirmationDialog("清除本机资料和全部便签？", isPresented: $removing, titleVisibility: .visible) {
+                    Button("清除", role: .destructive) {
+                        perform {
+                            try reader.clear()
+                            dismiss()
+                        }
+                    }
+                }
+                .alert("无法读写本机资料", isPresented: $failed) { Button("知道了", role: .cancel) {} }
+        }.onAppear {
+            alias = desk.investment?.preferences.alias ?? ""
+            hidden = desk.hidden
+        }
+    }
+    func count(_ n: Int?) -> String {
+        guard let n, let total = desk.investment?.data.coverage.known else { return "未知" }
+        return "\(n) / \(total) 只"
+    }
+    func perform(_ work: () throws -> Void) { do { try work() } catch { failed = true } }
+    func save(close: Bool = false) {
+        perform {
+            try reader.modify { archive in
+                archive.hidden = hidden
+                if let reading = desk.investment {
+                    archive.settings[reading.scope] = Preferences(alias: alias, hidden: hidden)
+                }
+            }
+            if close { dismiss() }
         }
     }
 }
+
+enum Destination: String {
+    case overview = "总览"
+    case spending = "收支"
+    case positions = "持仓"
+    case research = "研究"
+    case review = "复核"
+    case assets = "资产"
+    var icon: String {
+        switch self {
+        case .overview: "square.grid.2x2"
+        case .spending: "arrow.up.arrow.down"
+        case .positions: "chart.pie"
+        case .research: "book"
+        case .review: "checklist"
+        case .assets: "building.columns"
+        }
+    }
+}
+extension Desk {
+    var tabs: [Destination] {
+        if investment == nil { return [.overview, .spending, .assets] }
+        if finance == nil { return [.overview, .positions, .research, .review] }
+        return [.overview, .spending, .positions, .research, .review]
+    }
+    var queue: Int { investment?.data.decisions.count ?? 0 }
+}
+struct Landing: View {
+    let section: Destination
+    let desk: Desk
+    var body: some View {
+        switch section {
+        case .overview: Today(desk: desk)
+        case .spending: if let f = desk.finance { Spending(finance: f) }
+        case .assets: if let f = desk.finance { BalanceSheet(finance: f) }
+        case .positions: if let r = desk.investment { Positions(reading: r) }
+        case .research: if let r = desk.investment { Research(reading: r) }
+        case .review: if let r = desk.investment { Review(reading: r) }
+        }
+    }
+}
+#if os(macOS)
+    struct DesktopTabs: View {
+        @EnvironmentObject private var reader: Reader
+        @Environment(\.colorScheme) private var mode
+        let desk: Desk
+        var body: some View {
+            let i = desk.tabs.indices.contains(reader.active) ? reader.active : 0
+            NavigationStack {
+                VStack(spacing: 0) {
+                    if i > 0 {
+                        HStack {
+                            Text(desk.tabs[i].rawValue).font(.largeTitle.bold())
+                            Spacer()
+                            Button {
+                                reader.presented = true
+                            } label: {
+                                Image(systemName: "slider.horizontal.3").frame(width: 44, height: 44)
+                            }
+                            .buttonStyle(.plain).floatingGlass(Circle(), active: true)
+                            .accessibilityLabel("资料与账户")
+                        }.padding(.horizontal, 22).padding(.top, 12)
+                    }
+                    Landing(section: desk.tabs[i], desk: desk)
+                }.foregroundStyle(Color.ink(mode)).background(Color.canvas(mode)).safeAreaInset(
+                    edge: .bottom, spacing: 0
+                ) {
+                    Dock(
+                        index: $reader.active, labels: desk.tabs.map(\.rawValue),
+                        icons: desk.tabs.map(\.icon), count: desk.queue
+                    )
+                    .frame(maxWidth: 460).padding(.horizontal, 14).padding(.bottom, 12).aboveContent(
+                        mode)
+                }
+            }.id(i)
+        }
+    }
+#endif

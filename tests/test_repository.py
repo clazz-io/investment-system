@@ -95,6 +95,7 @@ class RepositoryTests(unittest.TestCase):
                 '"includesBalances":false,"ledgerCutoff":"synthetic"}'
             )
             (root / 'fixture.mobile.json').write_text('{}')
+            (root / 'renamed-finance.json').write_text('{"contract":"personal-finance.mobile.v1","net":123}')
             sample = root / 'ios/Cockpit/Resources/Sample.json'
             sample.parent.mkdir(parents=True)
             sample.write_bytes((root / 'renamed.json').read_bytes())
@@ -103,6 +104,7 @@ class RepositoryTests(unittest.TestCase):
             self.assertNotEqual(0, blocked.returncode)
             self.assertIn('renamed.json', blocked.stdout)
             self.assertIn('fixture.mobile.json', blocked.stdout)
+            self.assertIn('renamed-finance.json', blocked.stdout)
             self.assertIn('Sample.json', blocked.stdout)
 
     def test_publication_guard_reads_index_not_working_copy(self):

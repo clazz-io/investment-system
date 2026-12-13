@@ -591,7 +591,7 @@ ledger research mobile-export --db "$D/account.sqlite3" --research-db "$D/resear
   --account fixture --output "$D/example.mobile.json"
 ```
 
-从 [iOS 应用](../ios/README.md)顶部「切换快照」选择该文件。账本与研究在同一库时可省略 `--research-db`。可用 `--as-of` 指定带时区的历史研究截止，账本仍按既有交易日规则读取。默认不导出净值、数量和权重。确需显示时增加 `--include-balances`，账户覆盖不可靠时净值与权重仍为未知。
+从 [iOS 应用](../ios/README.md)「打开文件」或「资料与账户」选择该文件，可同时选一份个人财务月报。默认导出 v2，重复指定 `--track-security SECURITY_ID` 可加入跟踪证券。旧客户端可选 `--schema-version 1`，不能同时导出跟踪证券。账本与研究在同一库时可省略 `--research-db`。可用 `--as-of` 指定带时区的历史研究截止，账本仍按既有交易日规则读取。默认不导出净值、数量和权重。确需显示时增加 `--include-balances`，账户覆盖不可靠时净值与权重仍为未知。
 
 导出只接受一个明确的账户，输出上限 8 MiB，以 0600 权限新建。即使未导出金额，证券、公司、研究文本与复核原因仍属隐私。快照为未加密的 JSON，请存放在私有目录，勿提交或分享。该文件仅供阅读，完整冻结上下文仍用 `context-export`，恢复仍按备份流程执行。
 

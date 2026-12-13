@@ -3,266 +3,461 @@ import SwiftUI
 enum PositionFilter: String, CaseIterable {
     case all = "全部"
     case review = "待复核"
-    case unidentified = "待核验"
-
+    case unidentified = "待核实"
     func includes(_ row: Position) -> Bool {
         switch self {
         case .all: true
-        case .review: row.needsReview
+        case .review: row.name != nil && row.needsReview
         case .unidentified: row.name == nil
         }
     }
 }
 
 struct Positions: View {
-    let model: Snapshot
+    let reading: Reading
     @State var filter = PositionFilter.all
     @State private var query = ""
-
     var body: some View {
+        let model = reading.data
+        let companies = model.issuers
         let rows = model.positions.filter { filter.includes($0) && $0.matches(query) }
         Page {
-            Picker("范围", selection: $filter) {
-                ForEach(PositionFilter.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden()
+            Scope(reading: reading)
             if model.state == "unknown" {
-                EmptyCard(title: "持仓未知", detail: "当前快照无法证明账户持仓。请在桌面核对账本。")
+                Notice(text: "这份资料无法确认账户持仓。", warning: true)
             } else if model.state == "empty" {
-                EmptyCard(title: "已知空仓", detail: "核验后的账户在这一截止时点没有持仓。")
-            } else if rows.isEmpty {
-                EmptyCard(title: "未找到匹配的持仓", detail: "请更改搜索词或筛选范围。")
+                Text("截至持仓日，账户空仓")
             } else {
-                Heading(title: "已知持仓", detail: "\(rows.count) 只")
-                PositionLinks(positions: rows, balances: model.includesBalances)
+                if model.includesBalances {
+                    Pair(key: "账户净值", value: reading.visibleBalances ? Display.amount(model.nav, "元") : "已隐藏")
+                }
+                Choices(
+                    titles: PositionFilter.allCases.map(\.rawValue),
+                    selection: Binding(
+                        get: { PositionFilter.allCases.firstIndex(of: filter) ?? 0 },
+                        set: { filter = PositionFilter.allCases[$0] }))
+                if rows.isEmpty { Notice(text: "没有匹配的持仓。试试其他代码或筛选条件。") }
+                ForEach(rows.indices, id: \.self) { i in
+                    let row = rows[i]
+                    NavigationLink {
+                        if let c = companies.first(where: { $0.id == model.groupID(row) }) {
+                            CompanyDetail(company: c, selected: row, section: 1)
+                        } else {
+                            IdentityGap(row: row, reading: reading)
+                        }
+                    } label: {
+                        SecurityRow(row: row, balances: reading.visibleBalances)
+                    }.buttonStyle(.plain).accessibilityIdentifier("holding." + row.symbol)
+                    Divider()
+                }
             }
+            if !model.includesBalances { Text("未导出金额和数量").font(.footnote).readingSecondary() }
             Limits(values: model.limitations)
-        }.navigationTitle("持仓").searchable(text: $query, prompt: "搜索公司、代码或市场")
+        }.navigationTitle("持仓").searchable(text: $query, prompt: "公司、代码或市场")
     }
 }
 
-struct PositionLinks: View {
-    let positions: [Position]
-    let balances: Bool
-    var body: some View {
-        ForEach(positions.indices, id: \.self) { i in
-            let p = positions[i]
-            NavigationLink {
-                SecurityDetail(row: p, balances: balances)
-            } label: {
-                Panel {
-                    HStack {
-                        Text(p.displayName).font(.headline)
-                        Spacer()
-                        Tag(label: p.marketLabel, warning: p.name == nil)
-                        Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
-                    }
-                    HStack(spacing: 10) {
-                        Text(p.symbol).monospaced()
-                        Spacer()
-                        Text("L1 " + Display.label(p.l1))
-                        Text("L2 " + Display.label(p.l2))
-                    }.font(.caption).foregroundStyle(.secondary)
-                    if balances {
-                        Pair(
-                            key: "数量 / 权重",
-                            value: Display.number(p.quantity) + " / " + Display.number(p.weight, ratio: true))
-                    }
-                }.multilineTextAlignment(.leading)
-            }.buttonStyle(.plain)
-        }
-    }
-}
-
-struct SecurityDetail: View {
+struct IdentityGap: View {
     let row: Position
-    let balances: Bool
+    let reading: Reading
     var body: some View {
         Page {
-            Panel {
-                HStack {
-                    Text(row.symbol).font(.headline.monospaced())
-                    Spacer()
-                    Tag(label: row.marketLabel)
-                }
-                if balances {
-                    Pair(key: "持有数量", value: Display.number(row.quantity))
-                    Pair(key: "权重", value: Display.number(row.weight, ratio: true))
-                }
-                Limits(values: row.limitations)
-            }
-            Heading(title: "持有逻辑", detail: "\(row.theses.count) 条")
-            if row.theses.isEmpty { EmptyCard(title: "没有可读逻辑", detail: "请先在桌面建立证券身份、补充研究。") }
-            ForEach(row.theses.indices, id: \.self) { i in
-                ThesisPanel(thesis: row.theses[i])
-            }
-            Heading(title: "L2 情景估值", detail: Display.label(row.l2))
-            if row.scenarios.isEmpty {
-                EmptyCard(title: "暂无已保存的情景", detail: "缺少适用估值时，每股价值和安全边际均未知。")
-            } else {
-                Panel {
-                    Text("每股价值 · \(row.currency ?? "币种未知")").font(.headline)
-                    Text(Display.timestamp(row.l2At) + " 计量").font(.caption).foregroundStyle(.secondary)
-                    ForEach(row.scenarios.indices, id: \.self) { i in
-                        let scenario = row.scenarios[i]
-                        Divider()
-                        Text(Display.label(scenario.key) + "情景").font(.subheadline.bold())
-                        FigureLine(figure: scenario.price, title: "每股价值")
-                        FigureLine(figure: scenario.margin, title: "安全边际", ratio: true)
-                        Limits(values: Array(Set(scenario.price.reasons + scenario.margin.reasons)).sorted())
-                    }
-                    Text("待复核项只展示原估值，不能作为当前有效比较。").font(.footnote).foregroundStyle(.secondary)
-                }
-            }
-            Heading(title: "L1 基础指标", detail: Display.label(row.l1))
-            if row.figures.isEmpty {
-                EmptyCard(title: "暂无独立 L1", detail: "请在桌面核验财务与行情后保存指标。")
-            } else {
-                Panel {
-                    Text("\(Display.timestamp(row.l1At)) 计量 · \(row.financialCurrency ?? "币种未知")")
-                        .font(.caption).foregroundStyle(.secondary)
-                    ForEach(row.figures.indices, id: \.self) { i in
-                        let figure = row.figures[i]
-                        FigureLine(
-                            figure: figure, title: Display.label(figure.key),
-                            ratio: figure.key == "gross_margin")
-                        Limits(values: figure.reasons)
-                    }
-                }
-            }
-        }.navigationTitle(row.displayName)
-    }
-}
-
-struct FigureLine: View {
-    let figure: Figure
-    let title: String
-    var ratio = false
-    var body: some View {
-        let suffix = figure.value != nil && !figure.usable ? " · 待复核" : ""
-        Pair(key: title, value: Display.number(figure.value, ratio: ratio) + suffix)
-            .accessibilityHint(figure.value ?? "原值未知")
-    }
-}
-
-struct ThesisPanel: View {
-    let thesis: Thesis
-    var body: some View {
-        Panel {
-            HStack(alignment: .firstTextBaseline) {
-                Text(thesis.title).font(.headline)
-                Spacer()
-                Tag(
-                    label: Display.label(thesis.status),
-                    warning: !thesis.issues.isEmpty || thesis.status != "supported")
-            }
-            if let v = thesis.boundVersion {
-                Pair(key: "主逻辑", value: "估值绑定 v\(v) · 快照 v\(thesis.version)")
-            } else {
-                Pair(key: "其他逻辑", value: "v\(thesis.version)")
-            }
-            Limits(values: thesis.issues)
-            Pair(key: "核心驱动", value: thesis.drivers)
-            Pair(key: "风险", value: thesis.risks)
-            Pair(key: "复核日", value: thesis.due ?? "未知")
-            ForEach(thesis.conditions.indices, id: \.self) { i in
-                let h = thesis.conditions[i]
-                Divider()
-                Text(h.claim).font(.subheadline.bold())
-                Label(h.falsifier, systemImage: "exclamationmark.triangle")
-                    .font(.subheadline).foregroundStyle(.secondary)
-            }
-        }
+            Scope(reading: reading)
+            Text(row.symbol).font(.title.bold())
+            Text("公司身份未确认").font(.title3.weight(.medium))
+            Pair(key: "市场", value: row.marketLabel)
+            Pair(key: "公司", value: "未知")
+            if reading.visibleBalances { Pair(key: "持仓数量", value: Display.amount(row.quantity, "股")) }
+            Text("在电脑上核对代码和公司名称，再导出资料。").readingSecondary()
+        }.navigationTitle("资料缺口")
     }
 }
 
 struct Research: View {
-    let model: Snapshot
+    let reading: Reading
     @State private var query = ""
+    @State private var group = 0
     var body: some View {
-        let rows = model.positions.filter { $0.name != nil && $0.matches(query) }
+        let model = reading.data
+        let scope = model.issuers.filter { $0.owned == (group == 0) }
+        let rows = scope.filter { $0.matches(query) }
         Page {
-            Heading(title: "持仓研究", detail: "按证券列示")
-            Text("同一公司共享经营判断。价格、估值与安全边际按股类分别核对。")
-                .font(.footnote).foregroundStyle(.secondary)
-            if rows.isEmpty { EmptyCard(title: "没有匹配的研究", detail: "仅列出当前账户中已确认身份的证券。") }
-            ForEach(rows.indices, id: \.self) { i in
-                let p = rows[i]
-                NavigationLink {
-                    SecurityDetail(row: p, balances: model.includesBalances)
-                } label: {
-                    Panel {
-                        HStack {
-                            Text(p.displayName).font(.headline)
-                            Spacer()
-                            Tag(label: p.marketLabel + " · " + p.symbol)
-                        }
-                        if let bound = p.theses.first(where: { $0.boundVersion != nil }) {
-                            Text(bound.title).font(.subheadline.bold())
-                            Pair(key: "当前判断", value: Display.label(bound.status))
-                        } else {
-                            Text("未找到对应的在研主逻辑").foregroundStyle(.secondary)
-                        }
-                        Pair(key: "在研逻辑", value: "\(p.theses.count) 条")
-                        Pair(key: "L2 三情景", value: Display.label(p.l2))
-                        if let scenario = p.scenarios.first(where: { $0.key == "base" }) {
-                            FigureLine(figure: scenario.price, title: "基准 · " + (p.currency ?? "未知"))
-                        }
-                    }.multilineTextAlignment(.leading)
-                }.buttonStyle(.plain)
+            Scope(reading: reading)
+            Choices(titles: ["持仓公司", "跟踪公司"], selection: $group)
+            if group == 1 && !model.watchIncluded {
+                Notice(text: "跟踪资料未导出。请在电脑上选好跟踪的公司，再导出一份资料。")
+            } else if scope.isEmpty {
+                Notice(text: group == 1 ? "这次导出的范围内没有其他跟踪公司。" : "没有可查看的持仓公司。")
+            } else if rows.isEmpty {
+                Notice(text: "在已导出的公司中没有找到匹配结果。")
             }
-        }.navigationTitle("研究").searchable(text: $query, prompt: "公司名称或证券代码")
+            ForEach(rows) { company in
+                NavigationLink {
+                    CompanyDetail(company: company)
+                } label: {
+                    Tappable {
+                        Text(company.name).font(.title3.bold())
+                        Text(company.heading).font(.body)
+                        Text(company.classes + "  ·  " + company.symbols).font(.footnote.monospacedDigit())
+                            .readingSecondary()
+                    }
+                }.buttonStyle(.plain)
+                Divider()
+            }
+        }.navigationTitle("研究").searchable(text: $query, prompt: "搜索已导出的公司、代码或判断")
     }
 }
 
-struct History: View {
-    let model: Snapshot
+struct CompanyDetail: View {
+    @EnvironmentObject private var reader: Reader
+    @Environment(\.colorScheme) private var mode
+    let company: Issuer
+    @State private var selected: Int
+    @State private var segment: Int
+    @State private var composing = false
+    init(company: Issuer, selected: Position? = nil, section: Int = 0) {
+        self.company = company
+        _selected = State(initialValue: company.rows.firstIndex { $0.symbol == selected?.symbol } ?? 0)
+        _segment = State(initialValue: section)
+    }
     var body: some View {
+        let row = company.rows[selected]
         Page {
-            Heading(title: "冻结复核", detail: "最近 \(model.history.count) / \(model.historyTotal) 份")
-            Text("每份记录保留保存当时的版本和缺口。历史内容不会随当前研究变化。")
-                .font(.footnote).foregroundStyle(.secondary)
-            if model.history.isEmpty {
-                EmptyCard(title: "暂无冻结复核", detail: "在桌面工作台保存复核后，重新导出快照。")
+            VStack(alignment: .leading, spacing: 8) {
+                Text(company.name).font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Text(company.rows.map { $0.shareLabel + " " + $0.symbol }.joined(separator: "    "))
+                    .font(.subheadline.monospacedDigit()).readingSecondary()
+                if let reading = reader.current {
+                    Text(reading.data.dateLine).font(.caption).readingSecondary()
+                    if company.owned && reading.data.stale {
+                        Text(reading.data.holdingLine).font(.caption).foregroundStyle(Color.warning(mode))
+                    }
+                }
+            }.padding(.bottom, 8)
+            switch segment {
+            case 0:
+                Judgment(company: company, selected: row, section: $segment)
+            case 1:
+                if company.rows.count > 1 {
+                    Choices(
+                        titles: company.rows.map { $0.shareLabel + " · " + $0.symbol }, selection: $selected)
+                }
+                ValuationView(row: row).id(row.securityId ?? row.symbol)
+            default:
+                EvidenceView(company: company, selected: row)
             }
-            ForEach(model.history.indices, id: \.self) { i in
-                let item = model.history[i]
-                NavigationLink {
-                    Page {
-                        Panel {
-                            Pair(key: "保存时间", value: Display.timestamp(item.recordedAt))
-                            Pair(key: "研究截止", value: Display.timestamp(item.cutoff))
-                            Pair(key: "账本快照", value: item.snapshotDate ?? "未知")
-                            Limits(values: item.limitations)
+            Divider()
+            Handoff(company: company, selected: row)
+        }.id(segment)
+            .readingNavigation()
+            .safeAreaInset(edge: .bottom, spacing: 4) {
+                HStack(spacing: 12) {
+                    Dock(
+                        index: $segment, labels: ["判断", "估值", "依据"],
+                        icons: ["text.alignleft", "chart.bar", "doc.text.magnifyingglass"])
+                    Button {
+                        composing = true
+                    } label: {
+                        Image(systemName: "square.and.pencil").font(.title3.weight(.medium)).foregroundStyle(
+                            Color.accent(mode)
+                        )
+                        .frame(width: 56, height: 56).contentShape(Circle())
+                    }.buttonStyle(.plain).floatingGlass(Circle(), active: true)
+                        .accessibilityLabel("记下问题").accessibilityIdentifier("compose")
+                }.frame(maxWidth: 460).padding(.horizontal, 18).padding(.bottom, 10).aboveContent(mode)
+            }
+            .sheet(isPresented: $composing) { NoteEditor(company: company, selected: row) }
+    }
+}
+
+struct Judgment: View {
+    @Environment(\.colorScheme) private var mode
+    let company: Issuer
+    let selected: Position
+    @Binding var section: Int
+    var body: some View {
+        if let item = company.item {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(company.heading).font(.title2.bold())
+                if let note = item.notes.first, note != company.heading {
+                    let rest = String(note.dropFirst(company.heading.count)).trimmingCharacters(
+                        in: CharacterSet(charactersIn: "，。； \n"))
+                    if !rest.isEmpty { Text(rest + "。").lineSpacing(4) }
+                } else if company.impact != company.heading {
+                    Text(company.impact)
+                }
+                ForEach(item.notes.indices, id: \.self) { i in if i > 0 { Text(item.notes[i]) } }
+                ForEach(item.changes.indices, id: \.self) { i in
+                    let change = item.changes[i]
+                    if change.kind == "thesis", let before = change.before, let after = change.after {
+                        Adaptive {
+                            Text("上次 · " + Display.label(before)).readingSecondary()
+                            Image(systemName: "arrow.right").font(.caption).readingSecondary()
+                                .accessibilityHidden(true)
+                            Text("现在 · " + Display.label(after)).foregroundStyle(Color.warning(mode))
+                        }.font(.subheadline.weight(.medium)).accessibilityElement(children: .combine)
+                    } else {
+                        Text(change.summary).font(.subheadline).readingSecondary()
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
+            Divider()
+        }
+        Heading(
+            title: company.owned
+                ? (selected.theses.contains(where: { $0.original != nil }) ? "当初为什么持有" : "持有理由") : "跟踪理由")
+        if selected.theses.isEmpty { Notice(text: "这份资料未包含研究判断。") }
+        ForEach(selected.theses.indices, id: \.self) { index in
+            let t = selected.theses[index]
+            VStack(alignment: .leading, spacing: 12) {
+                Text(t.original?.title ?? t.title).font(.headline)
+                if let original = t.original {
+                    Text(original.reason)
+                    ForEach(original.claims.indices, id: \.self) { i in
+                        Text(original.claims[i]).font(.subheadline)
+                    }
+                }
+                Tag(label: Display.label(t.status), warning: !t.issues.isEmpty)
+                if let original = t.original, original.title != t.title { Text(t.title).bold() }
+                if let reason = t.reason, reason != t.original?.reason { Text(reason) }
+                if let feedback = t.feedback, !((company.item?.notes ?? []).contains(feedback)) {
+                    Text(feedback)
+                }
+                ForEach(t.conditions.indices, id: \.self) { i in
+                    let condition = t.conditions[i]
+                    if t.original?.claims.contains(condition.claim) != true { Text(condition.claim) }
+                    Text("需要留意").font(.subheadline.weight(.semibold))
+                    Text(condition.falsifier).readingSecondary()
+                }
+                if let obs = t.observations, !obs.isEmpty {
+                    ForEach(obs.indices, id: \.self) { i in ObservationRow(observation: obs[i]) }
+                }
+                if let due = t.due { Pair(key: "下次复核", value: due) }
+                DisclosureGroup("假设与风险") {
+                    if t.observations?.isEmpty != false { Text("还没有可对照的实际数据。") }
+                    if t.boundVersion != nil && t.original == nil { Text("未导出估值当时的判断原文。") }
+                    Pair(key: "驱动因素", value: t.drivers)
+                    Pair(key: "风险", value: t.risks)
+                    Pair(key: "当前判断", value: "v\(t.version)")
+                }.frame(minHeight: 44)
+            }.lineSpacing(3)
+            Divider()
+        }
+        Heading(title: "待核实")
+        Text(company.action)
+        if let actions = company.item?.actions {
+            ForEach(actions.keys.sorted(), id: \.self) { key in
+                if key != "counterexample" {
+                    Pair(key: Display.label(key), value: actions[key, default: []].joined(separator: "、"))
+                }
+            }
+        }
+        Button {
+            section = 2
+        } label: {
+            Label("查看依据", systemImage: "doc.text.magnifyingglass").frame(minHeight: 44).foregroundStyle(
+                Color.accent(mode))
+        }.buttonStyle(.plain)
+    }
+}
+
+struct ObservationRow: View {
+    let observation: Observation
+    var body: some View {
+        let o = observation
+        let unit = o.metric == "gross_margin" ? "%" : o.currency ?? "币种未知"
+        let ratio = o.metric == "gross_margin"
+        RowGroup {
+            Pair(key: Display.label(o.metric), value: o.period ?? "期间未知")
+            Divider()
+            if let low = o.expectedLow, let high = o.expectedHigh {
+                Pair(
+                    key: "预期",
+                    value: Display.number(low, ratio: ratio) + " – " + Display.number(high, ratio: ratio)
+                        + (ratio ? "" : " " + unit))
+            }
+            Pair(
+                key: "实际", value: ratio ? Display.number(o.value, ratio: true) : Display.amount(o.value, unit)
+            )
+            if let comparison = o.comparison { Pair(key: "与预期相比", value: Display.label(comparison)) }
+            Limits(values: o.limitations)
+        }
+    }
+}
+
+struct ValuationView: View {
+    let row: Position
+    @State private var showOld = false
+    var body: some View {
+        let unit = row.currency ?? "币种未知"
+        Text(row.shareLabel + "  ·  " + row.marketLabel + "  ·  " + unit).font(.headline)
+        if !row.figures.isEmpty {
+            Heading(title: "基础指标")
+            RowGroup {
+                ForEach(row.figures.indices, id: \.self) { i in
+                    let f = row.figures[i]
+                    if i > 0 { Divider() }
+                    let isPE = f.key.hasSuffix("_pe") || f.key == "security_pe_basic"
+                    let text =
+                        f.key == "gross_margin"
+                        ? Display.number(f.value, ratio: true)
+                        : Display.amount(f.value, isPE ? "倍" : row.financialCurrency ?? "币种未知")
+                    Pair(
+                        key: Display.label(f.key), value: text + (!f.usable && f.value != nil ? " · 待复核" : "")
+                    )
+                    Limits(values: f.reasons)
+                }
+            }
+            Anchor(context: row.metricsContext, at: row.l1At)
+            Text("集团混合市盈率包含全部股类，非同行均值。").font(.footnote).readingSecondary()
+        } else {
+            Notice(text: "未导出基础指标。")
+        }
+        Heading(title: "情景估值")
+        if row.scenarios.isEmpty {
+            Notice(text: row.statusText)
+        } else {
+            if row.marginOnly {
+                Notice(text: "报价需要更新。每股价值仍可参考，旧的安全边际不能用于当前比较。", warning: true)
+            } else if row.needsNewValue {
+                Limits(values: row.rangeReasons)
+                if row.rangeReasons.isEmpty { Notice(text: "估值需要复核。", warning: true) }
+            }
+            if row.scenarios.contains(where: { $0.price.usable }) {
+                Text("每股价值 · " + unit).font(.headline)
+                RowGroup {
+                    ForEach(row.scenarios.indices, id: \.self) { i in
+                        let s = row.scenarios[i]
+                        if s.price.usable {
+                            Pair(key: Display.label(s.key), value: Display.number(s.price.value))
+                            if s.margin.usable {
+                                Pair(key: "安全边际", value: Display.number(s.margin.value, ratio: true))
+                            } else {
+                                Limits(values: s.margin.reasons)
+                            }
+                            if i + 1 < row.scenarios.count { Divider() }
                         }
-                        Heading(title: "当时的持仓与主逻辑")
-                        ForEach(item.positions.indices, id: \.self) { j in
-                            let p = item.positions[j]
-                            Panel {
-                                HStack {
-                                    Text(p.symbol).font(.headline.monospaced())
-                                    Spacer()
-                                    Tag(
-                                        label: p.thesisStatus.map(Display.label) ?? "判断未知",
-                                        warning: p.thesisStatus != "supported")
+                    }
+                }
+            }
+            if row.needsNewValue || row.marginOnly {
+                DisclosureGroup(row.marginOnly ? "查看旧安全边际" : "查看旧估值", isExpanded: $showOld) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("以下是当时保存的数值，仅供回看。").font(.footnote)
+                        ForEach(row.scenarios.indices, id: \.self) { i in
+                            let s = row.scenarios[i]
+                            if !s.price.usable || !s.margin.usable {
+                                Divider()
+                                if !s.price.usable {
+                                    Pair(
+                                        key: Display.label(s.key) + " · 每股价值",
+                                        value: Display.amount(s.price.value, unit))
                                 }
-                                Pair(key: "绑定版本", value: p.boundVersion.map { "v\($0)" } ?? "未知")
-                                Limits(values: p.limitations)
+                                if !s.margin.usable {
+                                    Pair(
+                                        key: Display.label(s.key) + " · 安全边际",
+                                        value: Display.number(s.margin.value, ratio: true))
+                                }
+                                Limits(values: s.margin.reasons)
                             }
                         }
-                    }.navigationTitle("复核详情")
-                } label: {
-                    Panel {
-                        HStack {
-                            Label(Display.timestamp(item.recordedAt), systemImage: "clock.arrow.circlepath")
-                                .font(.headline)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption)
-                        }
-                        Pair(key: "已记录持仓", value: "\(item.positions.count) 行")
-                        Limits(values: item.limitations)
-                    }.multilineTextAlignment(.leading)
-                }.buttonStyle(.plain)
+                    }.readingSecondary().padding(.vertical, 8)
+                }.frame(minHeight: 44).accessibilityIdentifier("valuation.old")
             }
-        }.navigationTitle("复核")
+            Anchor(context: row.scenarioContext, at: row.l2At)
+            DisclosureGroup("估值依据与版本") {
+                VStack(alignment: .leading, spacing: 8) {
+                    if let metrics = row.metricsContext { Pair(key: "指标记录", value: metrics.run.label) }
+                    if let context = row.scenarioContext {
+                        if let reason = context.reason { Text(reason) }
+                        ForEach(row.scenarios.indices, id: \.self) { i in
+                            if let why = row.scenarios[i].rationale {
+                                Pair(key: Display.label(row.scenarios[i].key), value: why)
+                            }
+                        }
+                        Pair(key: "估值记录", value: context.run.label)
+                        if let ref = context.primary { Pair(key: "采用的持有理由", value: ref.label) }
+                        ForEach(context.related, id: \.self) { ref in Pair(key: "相关判断", value: ref.label) }
+                    } else {
+                        Text("这份资料未包含完整估值引用。")
+                    }
+                    ForEach(row.theses.indices, id: \.self) { i in
+                        let t = row.theses[i]
+                        if let version = t.boundVersion {
+                            Pair(
+                                key: t.original?.title ?? t.title,
+                                value: "估值 v\(version)  ·  当前 v\(t.version)")
+                        }
+                    }
+                }
+            }.frame(minHeight: 44)
+        }
+    }
+}
+
+struct Anchor: View {
+    let context: RunContext?
+    let at: String?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("测算于 " + Display.timestamp(at))
+            if let c = context {
+                Text(c.periodEnd + "  ·  " + Display.label(c.periodType) + "  ·  " + (c.standard ?? "口径未知"))
+                if let q = c.quote {
+                    Text("当时报价 " + Display.number(q.price) + "  ·  " + Display.timestamp(q.at))
+                } else {
+                    Text("未导出报价。")
+                }
+
+            } else {
+                Text("未附财报期间及当时报价")
+            }
+        }.font(.footnote).readingSecondary()
+    }
+}
+
+struct EvidenceView: View {
+    let company: Issuer
+    let selected: Position
+    @EnvironmentObject private var reader: Reader
+    var body: some View {
+        let sources = selected.theses.flatMap { t in
+            (t.sources ?? []) + (t.observations ?? []).flatMap(\.sources)
+        }
+        Heading(title: "判断依据")
+        if !sources.contains(where: { $0.link != nil }) {
+            Notice(text: "未附原文，请在电脑上查看。")
+        }
+        ForEach(sources.indices, id: \.self) { i in
+            let source = sources[i]
+            VStack(alignment: .leading, spacing: 8) {
+                Text(source.source).font(.headline)
+                Text(source.locator)
+                Text("资料可用时间 " + Display.timestamp(source.availableFrom)).font(.footnote).readingSecondary()
+                Adaptive {
+                    if let stance = source.stance { Text(Display.label(stance)).font(.subheadline) }
+                    Tag(
+                        label: source.available ? Display.label(source.verification) : "依据待核实",
+                        warning: !source.available)
+                }
+                if let link = source.link { Link("在浏览器打开原文", destination: link).frame(minHeight: 44) }
+                DisclosureGroup("电脑端记录") {
+                    Pair(key: "来源编号", value: source.ref.label)
+                    Pair(key: "获知时间", value: Display.timestamp(source.knownAt))
+                }.frame(minHeight: 44)
+            }
+            Divider()
+        }
+        if let item = company.item, !item.notes.isEmpty {
+            Heading(title: "复核摘要")
+            ForEach(item.notes.indices, id: \.self) { i in Text(item.notes[i]) }
+        }
+        if let model = reader.current?.data {
+            NavigationLink {
+                History(model: model)
+            } label: {
+                Tappable { Text("查看已保存的复核记录") }
+            }
+        }
     }
 }

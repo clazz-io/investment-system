@@ -11,8 +11,9 @@ import subprocess
 
 
 PRIVATE_ROOTS = {'data', 'private', 'reports', 'backups', '.venv', '.obsidian', '.superpowers'}
-# Only this reviewed synthetic file may use the mobile snapshot format.
+# Only the two reviewed synthetic fixtures may use the mobile snapshot formats.
 SAMPLE_SHA256 = '3116385165f9036f64e61f77a3bc715504bd166845eb5de38bdad00b32cd5f4e'
+FINANCE_SHA256 = '65116cf65054656e7398df0f7d50a91c182fa8ea6a9ff145002e507b55d43a9a'
 SECRET_PATTERNS = (
     re.compile(r'(?:ghp_|github_pat_|sk-)[A-Za-z0-9_\-]{20,}'),
     re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
@@ -60,6 +61,10 @@ def main():
             if (name != 'ios/Cockpit/Resources/Sample.json'
                     or hashlib.sha256(content.encode()).hexdigest() != SAMPLE_SHA256):
                 issues.append((name, 'private mobile snapshot in staged content'))
+        if content.lstrip().startswith('{') and 'personal-finance.mobile.' in content:
+            if (name != 'ios/Cockpit/Resources/June.json'
+                    or hashlib.sha256(content.encode()).hexdigest() != FINANCE_SHA256):
+                issues.append((name, 'private household summary in staged content'))
         if LOCAL_PATH.search(content):
             issues.append((name, 'machine-local path is in staged content'))
         if any(pattern.search(content) for pattern in SECRET_PATTERNS):

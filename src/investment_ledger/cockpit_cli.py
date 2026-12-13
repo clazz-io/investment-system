@@ -64,6 +64,9 @@ def register(commands, holdings):
         if n == "company-profile":
             p.add_argument("--security", required=True)
         if n == "mobile-export":
+            p.add_argument("--schema-version", choices=(1, 2), type=int, default=2)
+            p.add_argument("--track-security", action="append", default=[], metavar="SECURITY_ID",
+                           help="also export this verified research listing, repeatable")
             p.add_argument(
                 "--include-balances", action="store_true", help="include private account NAV, share counts and weights"
             )
@@ -165,7 +168,11 @@ def execute(a):
         if n == "mobile-export":
             from .app.queries.mobile import mobile_snapshot
 
-            data = encode(mobile_snapshot(b, ledger, a.account, a.include_balances)).encode()
+            mobile_data = mobile_snapshot(
+                b, ledger, a.account, a.include_balances, a.track_security,
+                version=a.schema_version, generated_at=now.isoformat(),
+            )
+            data = encode(mobile_data).encode()
             if len(data) > 8 << 20:
                 raise ValueError("mobile snapshot exceeds 8 MiB")
             write(a.output, data)

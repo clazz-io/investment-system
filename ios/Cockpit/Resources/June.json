@@ -1,0 +1,76 @@
+{
+  "contract": "personal-finance.mobile.v1",
+  "synthetic": true,
+  "asOf": "2026-06-30",
+  "currency": "CNY",
+  "coverage": "complete",
+  "status": "closed",
+  "reconciled": true,
+  "net": 2425000,
+  "assets": 2560000,
+  "debt": 135000,
+  "localNet": 1805000,
+  "securities": 550000,
+  "brokerDebt": 40000,
+  "brokerCash": 110000,
+  "income": 800000,
+  "expense": 420000,
+  "surplus": 380000,
+  "cashChange": 270000,
+  "transferCash": -150000,
+  "debtCash": 40000,
+  "otherCash": 0,
+  "netChange": 370000,
+  "investmentChange": -10000,
+  "investmentIncome": 0,
+  "opening": 0,
+  "revaluation": 0,
+  "unexplained": 0,
+  "available": 1805000,
+  "reserved": 95000,
+  "monthly": 371667,
+  "burn": 371667,
+  "months": "4.86",
+  "safetyGap": false,
+  "payments": [
+    {
+      "due": "2026-07-05",
+      "amount": 95000
+    }
+  ],
+  "expenses": [
+    {
+      "label": "住房",
+      "amount": 250000
+    },
+    {
+      "label": "食品",
+      "amount": 75000
+    },
+    {
+      "label": "交通",
+      "amount": 55000
+    },
+    {
+      "label": "医疗",
+      "amount": 40000
+    }
+  ],
+  "history": [
+    {
+      "month": "2026-04",
+      "expense": 345000,
+      "surplus": 455000
+    },
+    {
+      "month": "2026-05",
+      "expense": 350000,
+      "surplus": 450000
+    },
+    {
+      "month": "2026-06",
+      "expense": 420000,
+      "surplus": 380000
+    }
+  ]
+}

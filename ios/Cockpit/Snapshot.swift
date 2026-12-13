@@ -2,6 +2,8 @@ import Foundation
 
 struct Snapshot: Decodable {
     let schemaVersion: Int
+    let snapshotId, generatedAt, researchAsOf, holdingsAsOf, accountScope: String?
+    let watchlist: [Position]?
     let accountRef, asOf, state, ledgerCutoff: String
     let snapshotDate, nav: String?
     let limitations: [String]
@@ -17,6 +19,9 @@ struct Snapshot: Decodable {
     }
 
     struct Priority: Decodable {
+        var companyId: String? = nil
+        var issueId: String? = nil
+        var securityIds: [String]? = nil
         let name: String
         let symbols, notes: [String]
         let actions: [String: [String]]
@@ -40,7 +45,9 @@ struct Snapshot: Decodable {
             case "manual": name = "未结复核卡"
             case "thesis": name = title ?? "持有逻辑"
             case "assumptions": return "估值假设已变更"
-            default: name = kind.uppercased()
+            case "l1": name = "基础指标"
+            case "l2": name = "情景估值"
+            default: name = "复核结果"
             }
             return name + " · " + (before.map(Display.label) ?? "未登记")
                 + " → " + (after.map(Display.label) ?? "未知")
@@ -56,18 +63,20 @@ struct Snapshot: Decodable {
 
     struct FrozenPosition: Decodable {
         let symbol: String
-        let thesisStatus: String?
+        let thesisStatus, thesisTitle, thesisReason: String?
+        let primary: Version?
         let boundVersion: Int?
         let limitations: [String]
     }
 
     enum ImportError: LocalizedError {
-        case tooLarge, version, invalid
+        case tooLarge, version, invalid, selection
         var errorDescription: String? {
             switch self {
             case .tooLarge: "文件超过 8 MiB，请从桌面重新导出。"
-            case .version: "快照版本不匹配，请使用支持版本 1 的桌面端。"
-            case .invalid: "无法读取快照。请选择由 mobile-export 导出的完整 JSON 文件。"
+            case .version: "版本不兼容。请更新 App，或从电脑导出 v1 或 v2 文件。"
+            case .invalid: "文件不完整或金额对不上。请重新导出财务或投资资料。"
+            case .selection: "一次最多选一份财务月报和一份投资资料。"
             }
         }
     }
@@ -75,6 +84,10 @@ struct Snapshot: Decodable {
     static let limit = 8 * 1_024 * 1_024
 
     static func read(from url: URL) throws -> Snapshot {
+        try decode(bytes(from: url))
+    }
+
+    static func bytes(from url: URL) throws -> Data {
         guard url.isFileURL else { throw ImportError.invalid }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
@@ -83,7 +96,7 @@ struct Snapshot: Decodable {
         }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        return try decode(file.read(upToCount: limit + 1) ?? Data())
+        return try file.read(upToCount: limit + 1) ?? Data()
     }
 
     static func decode(_ data: Data) throws -> Snapshot {
@@ -91,7 +104,7 @@ struct Snapshot: Decodable {
         struct Header: Decodable { let schemaVersion: Int }
         let decoder = JSONDecoder()
         guard let header = try? decoder.decode(Header.self, from: data) else { throw ImportError.invalid }
-        guard header.schemaVersion == 1 else { throw ImportError.version }
+        guard [1, 2].contains(header.schemaVersion) else { throw ImportError.version }
         guard let model = try? decoder.decode(Self.self, from: data), model.valid else {
             throw ImportError.invalid
         }
@@ -131,8 +144,37 @@ struct Snapshot: Decodable {
                 return at <= saved && saved <= cutoff
             })
         else { return false }
-        return positions.allSatisfy { p in
-            !p.symbol.isEmpty && (includesBalances || (p.quantity == nil && p.weight == nil))
+        let tracked = watchlist ?? []
+        let all = positions + tracked
+        if schemaVersion == 2 {
+            let known = all.filter { $0.name != nil }
+            let ids = known.compactMap(\.securityId)
+            guard let generated = generatedAt.flatMap(Display.instant), generated >= cutoff,
+                researchAsOf == asOf, holdingsAsOf == snapshotDate,
+                snapshotId?.count == 64, accountScope?.count == 64,
+                Set(ids).count == known.count,
+                Set(priorities.compactMap(\.companyId)).count == priorities.count,
+                tracked.allSatisfy({ $0.name != nil && $0.quantity == nil && $0.weight == nil }),
+                all.allSatisfy({
+                    $0.name == nil
+                        ? $0.securityId == nil && $0.companyId == nil
+                        : $0.companyId?.count == 32 && $0.securityId?.count == 32
+                }),
+                priorities.allSatisfy({ priority in
+                    let group = positions.filter { $0.companyId == priority.companyId }
+                    return priority.issueId?.count == 32 && Set(group.map(\.symbol)) == Set(priority.symbols)
+                        && Set(group.compactMap(\.securityId)) == Set(priority.securityIds ?? [])
+                })
+            else { return false }
+        } else {
+            guard watchlist == nil, accountScope == nil, snapshotId == nil,
+                priorities.allSatisfy({ $0.issueId == nil && $0.companyId == nil }),
+                positions.allSatisfy({ $0.companyId == nil && $0.securityId == nil })
+            else { return false }
+        }
+        return all.allSatisfy { p in
+            p.validDetails(version: schemaVersion) && !p.symbol.isEmpty
+                && (includesBalances || (p.quantity == nil && p.weight == nil))
                 && Display.isNumber(p.quantity) && Display.isNumber(p.weight)
                 && [p.l1, p.l2].allSatisfy { ["usable", "review", "missing", "unknown"].contains($0) }
                 && p.figures.allSatisfy(\.valid)
@@ -146,6 +188,8 @@ struct Snapshot: Decodable {
 
 struct Position: Decodable {
     let symbol, l1, l2: String
+    let companyId, securityId, shareClass: String?
+    let metricsContext, scenarioContext: RunContext?
     let name, market, currency, financialCurrency, quantity, weight, l1At, l2At: String?
     let limitations: [String]
     let financial: Bool?
@@ -174,14 +218,86 @@ struct Figure: Decodable {
 struct Scenario: Decodable {
     let key: String
     let price, margin: Figure
+    let rationale: String?
 }
 
 struct Thesis: Decodable {
     let title, status, drivers, risks: String
+    let ref: Version?
+    let reason, feedback: String?
+    let original: Original?
+    let sources: [Source]?
+    let observations: [Observation]?
+    struct Original: Decodable {
+        let title, reason: String
+        let claims: [String]
+    }
     let due: String?
     let version: Int
     let boundVersion: Int?
     let issues: [String]
     let conditions: [Condition]
     struct Condition: Decodable { let claim, falsifier: String }
+}
+
+struct Version: Decodable, Hashable {
+    let id: String
+    let version: Int
+    var valid: Bool { id.count == 32 && version > 0 }
+    var label: String { "\(id.prefix(8)) · v\(version)" }
+}
+
+struct Source: Decodable {
+    let ref: Version
+    let source, locator, verification, availableFrom, knownAt: String
+    let stance, hypothesis: String?
+    let available: Bool
+    // Only a direct public HTTPS reference can be opened, never a local file.
+    var link: URL? {
+        guard let url = URL(string: source), url.scheme == "https", let host = url.host,
+            host.contains("."), host.last?.isLetter == true, !host.hasSuffix(".local"),
+            url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil
+        else { return nil }
+        return url
+    }
+}
+
+struct Observation: Decodable {
+    let claim, metric: String
+    let expectedLow, expectedHigh, period, value, currency, comparison: String?
+    let limitations: [String]
+    let sources: [Source]
+}
+
+struct RunContext: Decodable {
+    let run: Version
+    let primary: Version?
+    let related: [Version]
+    let periodType, periodEnd: String
+    let currency, standard, reason: String?
+    let limitations: [String]
+    let quote: Quote?
+    struct Quote: Decodable { let price, at: String }
+}
+
+extension Position {
+    func validDetails(version: Int) -> Bool {
+        guard version == 2 else { return true }
+        guard (l1At == nil) == (metricsContext == nil), (l2At == nil) == (scenarioContext == nil),
+            scenarios.isEmpty == (scenarioContext == nil),
+            [metricsContext, scenarioContext].compactMap({ $0 }).allSatisfy({ c in
+                c.run.valid && c.related.allSatisfy(\.valid) && (c.primary?.valid ?? true)
+                    && Display.isNumber(c.quote?.price)
+            })
+        else { return false }
+        return theses.allSatisfy { t in
+            guard let ref = t.ref, ref.valid, ref.version == t.version else { return false }
+            if let bound = t.boundVersion, scenarioContext?.primary != Version(id: ref.id, version: bound) {
+                return false
+            }
+            return (t.observations ?? []).allSatisfy {
+                [$0.value, $0.expectedLow, $0.expectedHigh].allSatisfy(Display.isNumber)
+            }
+        }
+    }
 }
