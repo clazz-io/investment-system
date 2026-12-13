@@ -163,7 +163,7 @@ def company(book, sid):
     history = book.rows("facts", cid, True)
     for row in history:
         row["verification"], row["verification_ref"] = book.decision(row["ref"])
-    theses = book.rows("thesis", cid, True)
+    theses = viewpoints(book, cid, history=True)
     items = book.rows("item", cid)
     evidence_ids = {
         r["object_id"] for r in refs([history, theses, items, m]) if r["object_type"] == "evidence"
@@ -176,7 +176,7 @@ def company(book, sid):
         identity_status=status,
         security=m,
         listings=[r for r in mappings(book, book.at, True) if r["company_id"] == cid],
-        theses=viewpoints(book, cid),
+        theses=[r for r in theses if r["is_current"]],
         thesis_history=theses,
         facts=history,
         valuations=valuation_rows(book, cid),

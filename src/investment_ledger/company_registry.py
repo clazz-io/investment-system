@@ -184,23 +184,72 @@ def listing(book, sid, at):
     return dict(m, company_ref=company["ref"], company=company["data"])
 
 
-def viewpoints(book, cid):
+def _evidence_issue(book, proof, error):
+    """Explain a failed check without substituting a new proof or exposing raw errors."""
+    ref = proof["subject_ref"]
+    issue = dict(evidence_id=ref["object_id"], version=ref["version"])
+    code = str(error)
+    if code != "evidence_unverified":
+        reason = {
+            "missing_or_corrupt_original": "original_unavailable",
+            "filing superseded": "filing_superseded",
+            "missing or damaged filing": "filing_unavailable",
+            "document changed": "filing_changed",
+        }.get(code, "evidence_unavailable")
+        return dict(issue, reason=reason)
+
+    outcome, decision = book.decision(ref)
+    latest = book.get("evidence", ref["object_id"], False)
+    if latest and latest["ref"] != ref:
+        return dict(
+            issue,
+            reason="revised",
+            cited_verification=outcome,
+            latest_version=latest["ref"]["version"],
+            latest_verification=book.decision(latest["ref"])[0],
+        )
+    if outcome != "verified":
+        return dict(issue, reason=outcome)
+    if decision != proof["verification_ref"]:
+        return dict(issue, reason="verification_changed")
+    return dict(issue, reason="evidence_unavailable")
+
+
+def viewpoints(book, cid, *, history=False):
+    """Only company history needs display details. Keep frozen portfolio inputs unchanged."""
     from .financial_facts import check_proof
 
+    rows = book.rows("thesis", cid, history=history)
+    # Book orders visible revisions by recording time and append sequence, including ties.
+    latest = {r["ref"]["object_id"]: r["ref"] for r in rows} if history else {}
     items = []
-    for row in book.rows("thesis", cid):
+    for row in rows:
         d = row["data"]
         issues = []
         if d["status"] in ("falsified", "challenged"):
             issues.append("material_counterexample")
         if d.get("review_due") and d["review_due"] < book.at[:10]:
             issues.append("overdue")
-        for proof in d.get("proofs", []):
+        proofs = d.get("proofs", [])
+        evidence_issues = []
+        for proof in proofs:
             try:
                 check_proof(book, proof)
-            except ValueError:
+            except ValueError as error:
                 issues.append("evidence_unverified")
-        items.append(dict(row, issues=issues, excluded="closed" if d["status"] == "closed" else None))
+                if history:
+                    evidence_issues.append(_evidence_issue(book, proof, error))
+        view = dict(row, issues=issues, excluded="closed" if d["status"] == "closed" else None)
+        if history:
+            current = latest[row["ref"]["object_id"]] == row["ref"]
+            status = "available" if proofs else "missing"
+            view.update(
+                is_current=current,
+                evidence_status="unavailable" if evidence_issues else status,
+                evidence_issues=evidence_issues,
+                needs_review=current and not view["excluded"] and bool(issues),
+            )
+        items.append(view)
     return items
 
 
@@ -238,7 +287,7 @@ def thesis_plan(book, p):
         keys.add(k)
         for field in ("claim", "falsifier", "materiality"):
             text(h, field)
-    if not keys or type(p["horizon_months"]) != int or not 1 <= p["horizon_months"] <= 600:
+    if not keys or type(p["horizon_months"]) is not int or not 1 <= p["horizon_months"] <= 600:
         raise ValueError("invalid hypotheses or horizon")
     formed = stamp(p["formed_at"])
     due = date.fromisoformat(text(p, "review_due"))
