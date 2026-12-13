@@ -119,6 +119,10 @@ def bundle(book, cmd, p, scope, raw, ledger):
         computed_result=result,
         expected_heads=heads,
     )
+    if cmd == "valuation-run":
+        from ...valuation_dependencies import metric_status
+
+        value["metric_status"] = metric_status(book, dict(manifest, result=result), snaps)
     return dict(value, confirmation_digest=digest(value))
 
 
@@ -174,7 +178,7 @@ def command(conn, cmd, p, *, confirm=None, key=None, clock=None, principal=LOCAL
         if len(encode(p).encode()) > 2 << 20 or raw is not None and len(raw) > 32 << 20:
             raise ValueError("input size limit exceeded")
         p = canonical(p)
-        if type(p.get("historical", False)) != bool:
+        if type(p.get("historical", False)) is not bool:
             raise ValueError("historical requires a boolean")
         if p.get("analysis_mode", "recorded_state") != "recorded_state":
             raise ValueError("unsupported analysis mode")
@@ -225,7 +229,7 @@ def command(conn, cmd, p, *, confirm=None, key=None, clock=None, principal=LOCAL
                 # Historical links (e.g. supersedes) are not live head requirements.
                 if conn.execute(
                     "SELECT 1 FROM research_versions WHERE recorded_at>? AND kind IN "
-                    "('company','security_mapping','thesis','facts','market','verification','model','metric_definition','feedback','item') LIMIT 1",
+                    "('company','security_mapping','thesis','facts','market','verification','model','metric_definition','feedback','item','calendar_session') LIMIT 1",
                     (at,),
                 ).fetchone():
                     raise ValueError("version_conflict: select historical or refresh cutoff")

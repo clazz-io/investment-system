@@ -7,6 +7,17 @@
   {% if d.historical %}历史分析{% endif %} {{ r.limitations|map('cockpit_label')|join(' · ') }}
   <p class="small muted">上海时间 · 计量 <time title="{{ d.valuation_at }}">{{ d.valuation_at|local_instant }}</time> · 截止 <time title="{{ d.as_of }}">{{ d.as_of|local_instant }}</time> · 保存 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>
   <p>{{ '年度' if v.period_type=='annual' else 'TTM' }}基本 PE <b>{{ num(v.metrics.security_pe_basic) }}</b>　集团混合 PE {{ num(v.metrics.issuer_blended_pe) }}　毛利率 {{ num(v.metrics.gross_margin) }}　经营现金减资本开支（{{ v.financial_currency }}） {{ num(v.metrics.cash_after_capex) }}　FCFE {{ num(v.metrics.fcfe) }}</p>
+  {% if 'issuer_market_cap' in v.metrics %}
+  <p>集团总市值（{{ v.financial_currency }}） {{ num(v.metrics.issuer_market_cap) }}　FCFE 收益率 {{ num(v.metrics.fcfe_yield) }}
+    {% if 'market_ev' in v.metrics %}　市场企业价值（{{ v.financial_currency }}） {{ num(v.metrics.market_ev) }}{% endif %}</p>
+  {% endif %}
+  {% if r.metric_status %}
+  <details{% if r.valuation_review_required and not v.cases %} open{% endif %}><summary>各项指标的当前适用性</summary>
+  {% for key, state in r.metric_status.items() %}
+  <p class="small">{{ key|cockpit_label }} · {{ '可用' if state.usable else '未知' if state.value is none else '待复核' }}{% if state.limitations %} · {{ state.limitations|map('cockpit_label')|join(' · ') }}{% endif %}</p>
+  {% endfor %}
+  </details>
+  {% endif %}
   {% if v.cases %}
   <div class="topic-table"><table class="table"><thead><tr><th>情景</th><th>每股 {{ d.identity.quote_ccy }}</th><th>安全边际</th><th>上涨空间</th><th>终值占比</th></tr></thead><tbody>
   {% for key,label in [('bear','悲观'),('base','基准'),('bull','乐观')] %}{% set c=v.cases[key] %}

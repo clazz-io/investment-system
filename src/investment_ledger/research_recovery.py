@@ -102,7 +102,10 @@ def replay(book, row):
         p["assumptions"] = book.exact(d["snapshots"]["assumptions"])["data"]
     with localcontext() as ctx:
         ctx.prec = 64
-        manifest, snapshots, result = calculate(at, p)
+        policy = d["manifest"].get("dependency_policy", 1)
+        if policy not in (1, 2):
+            raise ValueError("model_version_unavailable")
+        manifest, snapshots, result = calculate(at, p, legacy=policy == 1)
     if (
         manifest != d["manifest"]
         or result != d["result"]

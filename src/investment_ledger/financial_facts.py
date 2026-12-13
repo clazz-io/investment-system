@@ -125,6 +125,10 @@ def verify_plan(book, p):
                 document(book, d["document_ref"]["object_id"])
         else:
             check_proof(book, d["proof"])
+            if kind == "market":
+                from .market_sessions import check_sessions
+
+                check_sessions(book, d)
     return (
         "verification",
         digest(r),
@@ -269,19 +273,23 @@ def financial_snapshot(book, cid, period, period_type):
         except ValueError:
             status = "unverified"
         rows.append((row, status, decision))
-    basis = {
-        (
-            r["data"]["currency"],
-            r["data"]["period_start"],
-            r["data"]["accounting_standard"],
-            r["data"]["revision_basis"],
-            r["data"]["policy"],
-        )
-        for r, _, _ in rows
-    }
-    if len(basis) > 1:
+    # Resolve scope conflicts at field level before choosing the common report
+    # basis. Do not let a pending row set the currency of verified facts.
+    bases = {}
+    for row, status, _ in rows:
+        if status == "verified":
+            d = row["data"]
+            basis = tuple(d[k] for k in (
+                "currency", "period_start", "accounting_standard", "revision_basis", "policy"
+            ))
+            for key in d["values"]:
+                bases.setdefault(key, set()).add(basis)
+    limits = {k: "incomparable" for k, choices in bases.items() if len(choices) > 1}
+    candidates = {next(iter(v)) for v in bases.values() if len(v) == 1}
+    if len(candidates) > 1:
         raise ValueError("incomparable reporting bases")
-    values, limits, inputs = {}, {}, []
+    basis = next(iter(candidates), None)
+    values, inputs = {}, []
     for r, status, decision in rows:
         d = r["data"]
         inputs.append(
@@ -294,6 +302,8 @@ def financial_snapshot(book, cid, period, period_type):
             )
         )
         for k, v in d["values"].items():
+            if limits.get(k) == "incomparable":
+                continue
             if status != "verified":
                 limits[k] = status
             elif k in values and values[k] != v:
@@ -309,6 +319,6 @@ def financial_snapshot(book, cid, period, period_type):
         inputs=inputs,
         values=values,
         limitations=limits,
-        currency=rows[0][0]["data"]["currency"] if rows else None,
-        basis=list(next(iter(basis))) if basis else None,
+        currency=basis[0] if basis else None,
+        basis=list(basis) if basis else None,
     )

@@ -4,12 +4,12 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 from ...cockpit_history import SHANGHAI, active_rule_id_at, end_of_day
-from ...company_registry import MODEL, listing, mappings, viewpoints
+from ...company_registry import listing, mappings, viewpoints
 from ...db import account_reference
-from ...financial_facts import check_proof
 from ...holding_research import instrument_key
 from ...research_pools import queue
 from ...research_store import dec, digest, library, refs, stamp
+from ...valuation_dependencies import metric_status
 from ..calendar import register_utc_clock
 from . import portfolios
 from .health import _reference_trading_day
@@ -75,74 +75,23 @@ def filing_check(book, document_id):
     )
 
 
-def snapshots_expired(book, data):
-    return bool(
-        data["result"].get("cases") or data["result"]["metrics"].get("security_pe_basic")
-    ) and datetime.fromisoformat(book.at) - datetime.fromisoformat(data["valuation_at"]) > timedelta(
-        days=MODEL["max_age_days"]
-    )
-
-
 def valuation_rows(book, cid=None):
     rows = []
     for row in book.rows("run", cid):
         data = row["data"]
         approval = book.get("approval", row["ref"]["object_id"])
-        issues = []
-        if approval["data"]["outcome"] != "reviewed":
-            issues.append(approval["data"]["outcome"])
-        if snapshots_expired(book, data):
-            issues.append("market_context_stale")
-        if data["historical"]:
-            issues.append("historical")
         snapshots = {k: book.exact(v)["data"] for k, v in data["snapshots"].items()}
-        if any(not book.current(r) for r in refs([data, snapshots])):
-            issues.append("dependency_changed")
-        f = snapshots["financial"]
-        fresh = [
-            r for r in book.rows("facts", data["company_id"]) if r["data"]["period_end"] >= f["period_end"]
-        ]
-        if any(
-            r["ref"] not in [i["fact_ref"] for i in f["inputs"]]
-            and book.decision(r["ref"])[0] not in ("rejected", "revoked")
-            for r in fresh
-        ):
-            issues.append("new_financial_data")
-        for a in f["inputs"]:
-            try:
-                check_proof(book, a["evidence"])
-                for q in a.get("quarters", []):
-                    check_proof(book, q)
-            except ValueError:
-                issues.append("evidence_unavailable")
-        for q in snapshots["market"]["quotes"].values():
-            try:
-                check_proof(book, q["quote"]["proof"])
-            except ValueError:
-                issues.append("market_evidence_unavailable")
-        if any(
-            r["data"]["security_id"] == data["security_id"] and r["data"]["quote_at"] > data["valuation_at"]
-            for r in book.rows("market", data["company_id"])
-        ):
-            issues.append("new_market_data")
-        try:
-            listing(book, data["security_id"], data["valuation_at"])
-        except ValueError:
-            issues.append("identity_unavailable")
-        if data["analysis_level"] == "L2":
-            views = viewpoints(book, data["company_id"])
-            active = [r for r in views if not r["excluded"] and r["data"]["status"] != "draft"]
-            if data["conflicts"] or any(
-                r["issues"] or r["ref"] not in [data["primary_thesis_ref"], *data["related_thesis_refs"]]
-                for r in active
-            ):
-                issues.append("thesis_review_required")
+        states = metric_status(book, data, snapshots, review=approval)
+        # An unavailable output at creation is a disclosed gap, not a new review.
+        issues = {reason for state in states.values() if state["value"] is not None
+                  for reason in state["limitations"]}
         rows.append(
             dict(
                 row,
                 review=approval,
                 assumptions=snapshots.get("assumptions"),
-                limitations=sorted(set(issues)),
+                metric_status=states,
+                limitations=sorted(issues),
                 valuation_review_required=bool(issues),
                 usable=not issues,
             )
@@ -228,17 +177,13 @@ def opportunities(book, query="", unique=False, order="pool", page=1):
         for r in runs:
             if not r["data"]["historical"]:
                 latest[r["data"]["analysis_level"]] = r
-        valid = [r for r in latest.values() if r["usable"]]
+        valid = [r for r in latest.values() if any(v["usable"] for v in r["metric_status"].values())]
         if not valid:
             issues.append("no_current_valuation")
-        pe = next(
-            (
-                r["data"]["result"]["metrics"]["security_pe_basic"]
-                for r in valid
-                if r["data"]["result"]["metrics"]["security_pe_basic"] is not None
-            ),
-            None,
-        )
+        if any(r["valuation_review_required"] for r in latest.values()):
+            issues.append("valuation_review_required")
+        pe = next((r["metric_status"]["security_pe_basic"]["value"] for r in valid
+                   if r["metric_status"]["security_pe_basic"]["usable"]), None)
         result.append(
             dict(
                 c,

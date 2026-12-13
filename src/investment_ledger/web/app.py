@@ -112,6 +112,26 @@ _COCKPIT_LABELS = {
     "valuation_missing": "无可用估值",
     "no_current_valuation": "无当前可用估值",
     "thesis_review_required": "投资逻辑待复核",
+    "calendar_changed": "交易日历变更",
+    "evidence_unverified": "关键证据待核验",
+    "unsupported_model": "当前模型未覆盖",
+    "security_pe_diluted": "稀释 PE",
+    "ev_ebitda": "EV / EBITDA",
+    "fcff_yield": "企业自由现金流收益率",
+    "fair_price": "每股内在价值",
+    "margin": "安全边际",
+    "upside": "上涨空间",
+    "terminal_share": "终值占比",
+    "operating_ev": "经营企业价值",
+    "ordinary_equity": "普通股权益",
+    "sensitivity": "敏感性",
+    "share_counts_changed": "股类在外股数变更",
+    "share_classes_changed": "股类或股权版本变更",
+    "conflicting_close": "同一时点收盘价冲突",
+    "unsupported_rights": "股类经济权利不适用",
+    "issuer_market_cap": "集团总市值",
+    "market_ev": "市场企业价值",
+    "fcfe_yield": "股权自由现金流收益率",
     "market_context_stale": "市场数据过期",
     "dependency_changed": "依赖版本已变化",
     "historical": "历史分析",
@@ -148,6 +168,8 @@ _COCKPIT_LABELS = {
 
 
 def cockpit_label(code):
+    if isinstance(code, str) and code.startswith("cases."):
+        return " · ".join(_COCKPIT_LABELS.get(part,part) for part in code.split(".")[1:])
     return _COCKPIT_LABELS.get(code, code)
 
 
