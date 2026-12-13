@@ -1,29 +1,70 @@
 {% extends "base.html" %}
 {% block title %}公告与指标复核 · 投资账本{% endblock %}
 {% block content %}
-{% set query = '?as_of=' ~ (cutoff.isoformat()|urlencode) %}
+{% set query = '?as_of=' ~ (reviews.as_of|urlencode) %}
+{% set counts = reviews.counts %}
 <div class="research-header">
   <h1>公告与指标复核</h1>
   <a href="/research/pools{% if request.query_params.get('as_of') %}{{ query }}{% endif %}">公司研究队列</a>
 </div>
-<p class="muted">截至 {{ cutoff }} · 待复核 {{ items|selectattr('outcome','equalto','pending')|list|length }} / {{ items|length }} 项</p>
-<p>优先查看命中观察方向的待办。卡片按收件时的研究池版本展示，指标变化的影响仍需核实。</p>
-{% for r in manual %}
-<article class="card research-detail">
-{% if r.security_id %}<a href="/research/companies/{{ r.security_id }}{{ query }}">查看逻辑与估值版本</a>{% endif %}
-<h2>人工关联 · {{ r.data.reason }}</h2><p>{{ r.data.locator }} · 逻辑 v{{ r.data.base.version }} · <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>
-{% set ref=r.data.proof.subject_ref %}<a href="/research/sources/{{ ref.object_id }}/{{ ref.version }}{{ query }}">原件</a>
-{% if r.decision %}{{ r.decision.data.outcome|cockpit_label }} · {{ r.decision.data.note }} · <time title="{{ r.decision.recorded_at }}">{{ r.decision.recorded_at|local_instant }}</time>{% else %}待人工复核{% endif %}</article>
+<form class="cockpit-tools">
+  <label>截止 <input name="as_of" value="{{ reviews.as_of }}"></label>
+  <label>队列 <select name="queue">
+    <option value="all">全部队列</option>
+    {% for key, label in review_queues.items() %}
+      <option value="{{ key }}"{% if reviews.queue == key %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select></label>
+  <label>状态 <select name="status">
+    <option value="all">全部状态</option>
+    <option value="open"{% if reviews.status == 'open' %} selected{% endif %}>待复核（含跟进）</option>
+    {% for key, label in review_states.items() %}
+      <option value="{{ key }}"{% if reviews.status == key %} selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select></label>
+  <button>筛选</button>
+  <a href="{{ query }}">清除筛选</a>
+  <a href="/research/reviews">最新</a>
+</form>
+<p>截至 {{ reviews.as_of|local_instant }}（上海时间） · 当前结果 · <strong>待复核 {{ counts.all.open }} / {{ counts.all.total }} 项</strong>
+  {% for key, label in review_queues.items() %} · {{ label }} {{ counts[key].open }} / {{ counts[key].total }}{% endfor %}
+</p>
+<p>{% for key, label in review_states.items() %}{{ label }} {{ counts.all[key] }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+<p class="muted small">每张卡计一项。关联同一原件的人工复核与研究事件分别计数。待复核包含待处理和继续跟进。到期和逾期只标记有逻辑复核日的待办，不重复累加。</p>
+{% for r in reviews.manual %}
+  <article class="card research-detail">
+    <div class="research-header">
+      <h2>人工关联 · {{ r.data.reason }}</h2>
+      <span class="badge{% if r.open %} badge-warn{% endif %}">{{ review_states[r.status] }}</span>
+    </div>
+    <p class="muted">{{ r.data.locator }} · 原逻辑 v{{ r.data.base.version }} · <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time>
+      {% if r.decision and r.decision.data.rebase_reason %} · 复核基准 v{{ r.decision.data.base.version }}{% endif %}
+      · 逻辑复核日 {{ r.review_due or '未设' }}
+      {% if r.due_status %}<span class="badge badge-warn">{{ review_states[r.due_status] }}</span>{% endif %}
+    </p>
+    {% if r.decision %}
+      <p>{% if r.decision.data.outcome != r.status %}{{ r.decision.data.outcome|cockpit_label }} · {% endif %}
+        {{ r.decision.data.note }} · <time title="{{ r.decision.recorded_at }}">{{ r.decision.recorded_at|local_instant }}</time>
+      </p>
+    {% else %}<p>待人工复核</p>{% endif %}
+    {% set ref = r.data.proof.subject_ref %}
+    <a href="/research/sources/{{ ref.object_id }}/{{ ref.version }}{{ query }}">原件</a>
+    {% if r.security_id %} · <a href="/research/companies/{{ r.security_id }}{{ query }}">查看逻辑与估值版本</a>{% endif %}
+    {% if r.data.legacy_item %} · <a href="/research/reviews/{{ r.data.legacy_item }}{{ query }}">关联研究事件（JSON）</a>{% endif %}
+  </article>
 {% endfor %}
-{% for row in items %}
+{% if reviews.events %}<p>研究事件按收件时的研究池版本展示。优先查看命中观察方向的待办，指标变化的影响仍需核实。</p>{% endif %}
+{% for row in reviews.events %}
   {% set c = row.card %}
   {% set e = row.evidence %}
   <article class="card research-detail">
     <div class="research-header">
-      <h2>{{ c.name }} · {{ c.exchange }} {{ c.code }}</h2>
-      <span class="badge{% if row.outcome == 'pending' %} badge-warn{% endif %}">{{ {'pending':'待复核','acknowledged':'已核对','dismissed':'已排除'}[row.outcome] }}</span>
+      <h2>{{ c.name or row.event_id }}{% if c.exchange %} · {{ c.exchange }} {{ c.code }}{% endif %}</h2>
+      <span class="badge{% if row.open %} badge-warn{% endif %}">{{ review_states[row.status] }}
+        {% if not row.open %} · {{ {'acknowledged':'已核对','dismissed':'已排除'}[row.outcome] }}{% endif %}
+      </span>
     </div>
-    <p class="muted">{{ c.pool }} v{{ c.version }} · {{ row.source }} · {{ e.locator }} · 发布 {{ e.published_at }} · 收件 {{ e.received_at }}</p>
+    <p class="muted">{% if c.pool %}{{ c.pool }} v{{ c.version }} · {% endif %}{{ row.source }} · {{ e.locator or '位置未记录' }} · 发布 {{ e.published_at or '未知' }} · 收件 {{ e.received_at or '未知' }}</p>
     <p>{{ e.excerpt }}</p>
     {% for change in e.hypothesis_hits %}
       <p><strong>命中观察方向</strong>　{{ change.metric }}　{{ change.previous }} → {{ change.current }} {{ change.unit }} · 第 {{ change.line }} 行</p>
@@ -34,10 +75,15 @@
       <p><a href="/research/reviews/{{ row.id }}{{ query }}">核验原始记录（JSON）</a> · {{ row.event_id }}</p>
       <p>原文 SHA-256　<code>{{ e.original_sha256 }}</code></p>
       <p>复核事项 ID　<code>{{ row.id }}</code></p>
-      {% if row.outcome == 'pending' %}<p>核对原文后，在本地使用 <code>ledger research review-item</code> 登记结论及理由。</p>{% endif %}
+      {% if row.open %}<p>核对原文后，在本地使用 <code>ledger research review-item</code> 登记结论及理由。</p>{% endif %}
     </details>
   </article>
-{% else %}
-  <p class="card">此时点没有匹配研究卡的记录。使用 <code>ledger research collect</code> 采集公告，或用 <code>collect-series</code> 接入已核验的观测。</p>
 {% endfor %}
+{% if not counts.all.total %}
+  <p class="card">此时点没有符合筛选条件的复核事项。
+    {% if reviews.queue == 'all' and reviews.status == 'all' %}
+      使用 <code>ledger research review-open</code> 关联人工复核，使用 <code>collect</code> 或 <code>collect-series</code> 接入研究事件。
+    {% endif %}
+  </p>
+{% endif %}
 {% endblock %}

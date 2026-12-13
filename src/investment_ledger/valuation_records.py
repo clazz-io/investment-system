@@ -1,11 +1,12 @@
 """R1 annual/TTM research and end-of-session rolling FCFF. No network or writes."""
 
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal as D
 
 from .cockpit_history import SHANGHAI
 from .company_registry import METRIC_DEFINITIONS, MODEL, listing, mappings, viewpoints
 from .financial_facts import BRIDGE, check_proof, evidence, financial_snapshot
+from .market_sessions import check_sessions, coverage, exchange_zone
 from .opportunities import CASES, dcf
 from .research_store import amount, dec, stamp, text
 
@@ -130,7 +131,7 @@ def market_plan(book, p):
         or amount(p["price"]) <= 0
     ):
         raise ValueError("incomplete_market_context")
-    clock = datetime.fromisoformat(at).astimezone(SHANGHAI)
+    clock = datetime.fromisoformat(at).astimezone(exchange_zone(listing_info["exchange"]))
     expected_hour = 12 if p["session"] == "half" else 16 if listing_info["exchange"] == "HKEX" else 15
     if (
         clock.hour != expected_hour
@@ -138,28 +139,11 @@ def market_plan(book, p):
         or (p["session"] == "half" and listing_info["exchange"] != "HKEX")
     ):
         raise ValueError("close time conflicts with session")
-    if localday(through) > day:
-        if (localday(through) - day).days > 10:
-            raise ValueError("stale close")
-        dates = [day + timedelta(days=i) for i in range(1, (localday(through) - day).days + 1)]
-        if len(dates) > 10 or p.get("closed_dates") != [d.isoformat() for d in dates]:
-            raise ValueError("missing intervening session coverage")
     for k in ("calendar_version", "calendar_locator", "action_locator", "share_locator", "price_locator"):
         text(p, k)
-    session = book.conn.execute(
-        "SELECT * FROM exchange_calendar WHERE exchange=? AND trade_date=?",
-        (listing_info["exchange"], day.isoformat()),
-    ).fetchone()
-    if session and session["verification_status"] == "verified":
-        if (
-            not session["is_open"]
-            or not session["session_close_at"]
-            or stamp(session["session_close_at"]) != at
-        ):
-            raise ValueError("conflicting verified market calendar")
-        from .research_store import digest
-
-        p = dict(p, calendar_hash=digest(dict(session)))
+    if "calendar_evidence" in p or "calendar_hash" in p:
+        raise ValueError("calendar evidence is server resolved")
+    p = dict(p, calendar_evidence=coverage(book, listing_info["exchange"], p))
     if p.get("fx") is not None:
         fx = p["fx"]
         if (
@@ -192,11 +176,7 @@ def market_plan(book, p):
         from .research_store import digest
 
         p = dict(p, ledger_quote_hash=digest(dict(row)))
-    if (
-        not isinstance(p["class_shares"], dict)
-        or sid not in p["class_shares"]
-        or any(amount(n) <= 0 for n in p["class_shares"].values())
-    ):
+    if not isinstance(p["class_shares"], dict) or any(amount(n) <= 0 for n in p["class_shares"].values()):
         raise ValueError("invalid share count")
     old = book.get("market", p["market_id"]) if "market_id" in p else None
     if old and (old["data"]["security_id"] != sid or old["data"]["quote_at"] != at):
@@ -216,7 +196,7 @@ def market_plan(book, p):
     )
 
 
-def market(book, m, at, currency):
+def latest_quote(book, m, at):
     rows = [
         r
         for r in book.rows("market", m["company_id"])
@@ -228,12 +208,18 @@ def market(book, m, at, currency):
     selected = [r for r in rows if r["data"]["quote_at"] == latest]
     if len(selected) != 1:
         raise ValueError("conflicting close")
-    r = selected[0]
+    return selected[0]
+
+
+def market(book, m, at, currency, *, legacy=False):
+    r = latest_quote(book, m, at)
     d = r["data"]
     check_proof(book, d["proof"])
     approval = book.approved(r["ref"])
     if d["mapping_ref"] != m["mapping_ref"] or d["coverage_until"] < at:
         raise ValueError("market coverage stale")
+    if not legacy:
+        check_sessions(book, d)
     fx = D(1)
     if m["quote_ccy"] != currency:
         f = d.get("fx")
@@ -243,7 +229,13 @@ def market(book, m, at, currency):
     return dict(approval=approval, quote=d, fx=dec(fx))
 
 
-def calculate(book, p):
+def conflicting_shares(counts, observed):
+    """A partial witness can contradict an allocation, but cannot complete one."""
+    return any(k not in counts or amount(counts[k]) != amount(v) for k, v in observed.items())
+
+
+def calculate(book, p, *, legacy=False):
+    """Legacy selection is exclusively for replaying runs predating policy 2."""
     at = stamp(p["valuation_at"])
     if at > book.at or p["period_end"] > localday(at).isoformat():
         raise ValueError("cutoff_violation")
@@ -264,31 +256,54 @@ def calculate(book, p):
         raise ValueError("model_version_unavailable")
     ctx = {}
     gaps = {}
-    listings = [x for x in mappings(book, at) if x["company_id"] == cid]
+    listings = [x for x in mappings(book, at, provisional=not legacy) if x["company_id"] == cid]
+    equal_rights = True
     for part in listings:
         k = part["security_id"]
         try:
             if part["economic_rights"] != "equal_ordinary":
                 raise ValueError("unsupported rights")
-            ctx[k] = market(book, listing(book, k, at), at, ccy)
+            identity = listing(book, k, at)
+        except ValueError as e:
+            equal_rights = False
+            gaps[k] = str(e)
+            continue
+        try:
+            ctx[k] = market(book, identity, at, ccy, legacy=legacy)
         except ValueError as e:
             gaps[k] = str(e)
     selected = ctx.get(sid)
     shares = price = fx = cap = None
+    classes = {x["security_id"] for x in listings}
     if selected:
         counts = selected["quote"]["class_shares"]
-        if set(counts) == {x["security_id"] for x in listings} and all(
+        complete = set(counts) == classes and all(
             x["economic_rights"] == "equal_ordinary" for x in listings
-        ):
-            shares = sum(map(amount, counts.values()))
+        )
+        # The price / EPS calculation needs period weights, never today's class counts.
+        allow_price = complete if legacy else equal_rights
+        if allow_price:
             price = amount(selected["quote"]["price"])
             fx = D(selected["fx"])
-            if set(ctx) == set(counts) and all(v["quote"]["class_shares"] == counts for v in ctx.values()):
+        if not complete or (not legacy and not equal_rights):
+            gaps[sid] = "unknown rights or missing class shares"
+        elif not legacy and any(
+            conflicting_shares(counts, q["quote"]["class_shares"]) for q in ctx.values()
+        ):
+            gaps[sid] = "conflicting class shares"
+        else:
+            shares = sum(map(amount, counts.values()))
+            if set(ctx) == classes and all(
+                v["quote"]["class_shares"] == counts
+                if legacy
+                else set(v["quote"]["class_shares"]) == classes
+                for v in ctx.values()
+            ):
                 cap = sum(
                     amount(v["quote"]["price"]) * amount(counts[k]) / D(v["fx"]) for k, v in ctx.items()
                 )
-        else:
-            gaps[sid] = "unknown rights or missing class shares"
+            elif not legacy and set(ctx) == classes:
+                gaps[sid] = "missing class shares"
     nums = {k: D(v) for k, v in values.items()}
     sec, group = pe(
         price / fx if price else None, nums.get("ordinary_profit"), nums.get("weighted_basic_shares"), cap
@@ -310,6 +325,8 @@ def calculate(book, p):
         "gross_margin": margin,
         "fcfe": free,
     }
+    if not legacy:
+        metrics.update(issuer_market_cap=cap, fcfe_yield=free / cap if cap and free is not None else None)
     result = dict(
         financial_currency=ccy,
         metrics={k: dec(v) if v is not None else None for k, v in metrics.items()},
@@ -330,6 +347,12 @@ def calculate(book, p):
         historical=p.get("historical", False),
     )
     snapshots = dict(financial=snap, market=dict(quotes=ctx, valuation_at=at, policy=model["ref"]))
+    if not legacy:
+        manifest["dependency_policy"] = 2
+        snapshots["market"]["listings"] = {x["security_id"]: x["mapping_ref"] for x in listings}
+        from .valuation_dependencies import missing_reasons
+
+        result["missing"] = missing_reasons(snap, result, sid, selected is not None, equal_rights)
     if level == "L1" and "assumptions" in p:
         raise ValueError("L1 does not accept forecasts")
     if level == "L1":
@@ -391,12 +414,24 @@ def calculate(book, p):
                     at,
                     model["recorded_at"],
                     book.exact(m["mapping_ref"])["recorded_at"],
-                    *(book.exact(q["approval"]["verification_ref"])["recorded_at"] for q in ctx.values()),
+                    *(
+                        book.exact(q["approval"]["verification_ref"])["recorded_at"]
+                        for k, q in ctx.items()
+                        if legacy or k == sid
+                    ),
                     *(r["recorded_at"] for r in relevant),
                     *(
                         book.exact(i["verification_ref"])["recorded_at"]
                         for i in snap["inputs"]
                         if i["verification_ref"]
+                        and (
+                            legacy
+                            or (
+                                i["status"] == "verified"
+                                and set(book.exact(i["fact_ref"])["data"]["values"])
+                                & {*BRIDGE, "capex", "operating_cash"}
+                            )
+                        )
                     ),
                 ]
             )
@@ -412,6 +447,10 @@ def calculate(book, p):
             conflicts=conflicts,
         )
         net = bridge(a["bridge"], values, ccy, localday(at).isoformat())
+        if not legacy:
+            result["metrics"]["market_ev"] = dec(cap - net) if cap is not None else None
+            if cap is None:
+                result["missing"]["market_ev"] = result["missing"]["issuer_market_cap"]
         cases = {k: case(a["cases"][k], net, shares, price, fx) for k in CASES}
         prices = [D(v["fair_price"]) for v in cases.values() if v["fair_price"] is not None]
         result.update(

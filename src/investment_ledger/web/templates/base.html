@@ -12,13 +12,14 @@
     <nav aria-label="主导航">
       <a class="brand" href="/">投资账本</a>
       <a href="/">今日</a>
+      {% if can_write and request.url.path!='/login' %}<a href="/research/workbench">研究工作台</a>{% endif %}
       {% if account_ref is defined %}<a href="/portfolio/{{ account_ref }}">组合</a>{% endif %}
       {% if local_research and request.url.path!='/login' %}<a href="/research/pools">股票池</a><a href="/research/opportunities">机会</a>{% endif %}
       <a href="/sectors">板块</a>
       {% if not research_disabled %}<a href="/research{% if request.query_params.get('as_of') %}?as_of={{ request.query_params.get('as_of')|urlencode }}{% endif %}">产业研究</a>{% endif %}
       <a href="/data">数据</a>
     </nav>
-    <span class="muted">只读控制台{% if read_only %} · 只读模式{% endif %}</span>
+    <span class="muted">{% if can_write %}本机 · 人工确认{% else %}只读控制台{% if read_only %} · 只读模式{% endif %}{% endif %}</span>
   </header>
   <main>
   {% block content %}{% endblock %}

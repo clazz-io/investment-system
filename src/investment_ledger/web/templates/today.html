@@ -1,7 +1,30 @@
 {% extends "base.html" %}
 {% block title %}今日 · 投资账本{% endblock %}
 {% block content %}
-{% if local_research %}{% include "research_focus.html" %}{% endif %}
+{% if local_research %}
+{% include "research_focus.html" %}
+{% set counts = focus.review_counts %}
+{% set reviews = '/research/reviews?as_of=' ~ (focus.as_of|urlencode) %}
+<section class="healthbar" aria-label="研究复核">
+  <a href="{{ reviews }}&amp;queue={{ focus.review_queue }}&amp;status={{ focus.review_status }}">全库复核卡 · 待复核 {{ counts.all.open }} / {{ counts.all.total }} 项</a>
+  {% if focus.review_queue != 'all' or focus.review_status != 'all' %}
+    <span>已筛选 · {{ review_queues.get(focus.review_queue, '全部队列') }} · {{ review_states.get(focus.review_status, '待复核' if focus.review_status == 'open' else '全部状态') }}</span>
+    <a href="{{ request.url.include_query_params(queue='all', status='all', as_of=focus.as_of) }}">清除筛选</a>
+  {% endif %}
+  {% for key, label in review_queues.items() %}
+    {% set text = label ~ ' ' ~ counts[key].open ~ ' / ' ~ counts[key].total %}
+    {% if focus.review_queue == 'all' %}
+      <a href="{{ reviews }}&amp;queue={{ key }}&amp;status={{ focus.review_status }}">{{ text }}</a>
+    {% else %}<span>{{ text }}</span>{% endif %}
+  {% endfor %}
+  {% for key, label in review_states.items() %}
+    {% set text = label ~ ' ' ~ counts.all[key] %}
+    {% if focus.review_status == 'all' %}
+      <a href="{{ reviews }}&amp;queue={{ focus.review_queue }}&amp;status={{ key }}">{{ text }}</a>
+    {% else %}<span>{{ text }}</span>{% endif %}
+  {% endfor %}
+</section>
+{% endif %}
 {% set health = dashboard.health %}
 <section class="healthbar status-{{ health.status }}" aria-label="数据健康">
   <span class="status-icon" aria-hidden="true">{% if health.status == 'green' %}●{% elif health.status == 'yellow' %}▲{% elif health.status == 'red' %}■{% else %}?{% endif %}</span>
@@ -33,7 +56,7 @@
   </section>
 
   <section class="card" aria-label="今日待办">
-    <h2>今日待办</h2>
+    <h2>今日待办 · 账本日程</h2>
     {% if dashboard.due %}
     <ul class="due">
       {% for item in dashboard.due %}
@@ -44,7 +67,7 @@
       {% endfor %}
     </ul>
     {% else %}
-    <p class="muted">无到期事项（或缺少交易日历）。</p>
+    <p class="muted">未列出到期的账本任务，请确认交易日历是否齐全。</p>
     {% endif %}
   </section>
 </div>
@@ -63,7 +86,10 @@
   <p>查询日 {{ dashboard.as_of }} · 起始快照 {{ (dashboard.account.snapshot_date if dashboard.account else none) or '—' }}</p>
   {% if dashboard.holdings_status == 'retrospective' %}<p>快照在查询截止后登记，仅供事后核对。</p>{% endif %}
   {% if dashboard.holdings_status == 'rebuilt' %}<p>已按账本重建，本期交易覆盖待快照核对。</p>{% endif %}
-  {% if focus.portfolio and focus.portfolio.limitations %}<p>可见数量与缺口见持仓研究复核，无法可靠汇总。</p>{% endif %}{% if dashboard.positions %}
+  {% if focus.portfolio and focus.portfolio.limitations %}
+    <p>{% if local_research %}可见数量与缺口见持仓研究复核，{% endif %}无法可靠汇总账户持仓。</p>
+  {% endif %}
+  {% if dashboard.positions %}
   {% if dashboard.positions[0].weight_status != 'ok' %}<p>权重不可计算：{{ {'incomplete_prices': '部分持仓缺少有效行情', 'unknown_balance': '账户余额未核实', 'nonpositive_nav': '净资产小于或等于零'}[dashboard.positions[0].weight_status] }}。</p>{% endif %}
   <table class="table">
     <thead><tr>
@@ -91,7 +117,14 @@
     {% endfor %}
     </tbody>
   </table>
-  {% elif focus.portfolio and not focus.portfolio.limitations %}<p class="muted">{{ '按已导入记录无持仓。' if dashboard.holdings_status in ('verified','rebuilt','retrospective') else '持仓资料不足，当前数量未知。' }}</p>
+  {% elif local_research and focus.health.state == 'empty' %}
+    <p class="muted">按已核验快照无持仓。</p>
+  {% elif local_research and focus.health.state == 'known' %}
+    <p class="muted">持仓数量见持仓研究复核，当前缺少可靠的账户风险汇总。</p>
+  {% elif not local_research and focus.portfolio and not focus.portfolio.limitations and not focus.portfolio.positions %}
+    <p class="muted">按已导入记录无持仓。</p>
+  {% elif not focus.portfolio or not focus.portfolio.limitations %}
+    <p class="muted">持仓资料不足，当前数量未知。</p>
   {% endif %}
 </section>
 {% endblock %}

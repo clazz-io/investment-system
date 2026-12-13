@@ -1,0 +1,69 @@
+{% macro version_title(v) -%}
+{% if v.recorded_at %}{{ v.recorded_at|local_instant }} · {% endif %}
+{% if v.historical %}历史分析 · {% endif %}
+{% if v.ref and v.ref.object_type!='run' %}v{{ v.ref.version }} · {% endif %}
+{{ v.fields.headline or v.fields.locator or v.fields.period_end or v.period_end }}
+{%- endmacro %}
+{% macro cell(key, value) %}
+  {% if value is none %}未知
+  {% elif key=='primary' %}<a href="#thesis-{{ value.ref.object_id }}-{{ value.ref.version }}">{{ value.headline }} · v{{ value.ref.version }}</a>
+  {% elif key in ['valuation_at','as_of'] %}{{ when(value) }}
+  {% elif value is mapping %}{{ threshold(value) }}
+  {% elif key in ['status', 'verification', 'period_type', 'scope', 'policy'] %}{{ value|cockpit_label if key=='verification' else label(value) }}
+  {% elif key.endswith('.fair_price') %}<span title="{{ value }}">{{ value|display_number }}</span>
+  {% else %}{{ value }}{% endif %}
+{% endmacro %}
+<section class="card research-detail" id="comparison">
+  <h2>上次与本期变化</h2>
+  <p class="muted small">逻辑对照按同一论点，财务对照按报告期或单条事实修订，估值对照限本证券同层级。默认取最近两版，历史分析需手动选择。原始记录保留当时披露值，核验状态按本页截止显示。不同币种或口径请分开阅读。</p>
+  {% set selected=request.query_params.get('compare') %}
+  {% if selected and selected not in review.comparisons|map(attribute='key') %}<p>版本不可用，请核对本页截止时点。</p>{% endif %}
+  {% for g in review.comparisons %}
+  {% set chosen=selected==g.key %}
+  {% set left=request.query_params.get('left') if chosen else g.left %}
+  {% set right=request.query_params.get('right') if chosen else g.right %}
+  {% set a=g.versions|selectattr('key','equalto',left)|first %}
+  {% set b=g.versions|selectattr('key','equalto',right)|first %}
+  <details class="run" id="{{ g.key }}"{% if chosen or not selected and loop.first %} open{% endif %}>
+    <summary>{{ {'thesis':'逻辑对照','revision':'财务对照 · 原始修订','financial':'财务对照 · 可用报告值','valuation':'估值对照'}[g.kind] }} · {{ g.title|cockpit_label }} · {{ g.versions|length }} 版</summary>
+    <form class="cockpit-tools" method="get" action="#{{ g.key }}">
+      <input type="hidden" name="as_of" value="{{ c.as_of }}">
+      <input type="hidden" name="compare" value="{{ g.key }}">
+      {% for name,title,key in [('left','版本甲',left),('right','版本乙',right)] %}
+      <label>{{ title }}
+        <select name="{{ name }}" required>
+          <option value="">选择版本</option>
+          {% for v in g.versions|reverse %}
+          <option value="{{ v.key }}"{% if v.key==key %} selected{% endif %}>第 {{ loop.revindex }} 版 · {{ version_title(v) }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      {% endfor %}
+      <button>对照两版</button> <a href="?as_of={{ t }}#comparison">恢复默认</a>
+    </form>
+    {% if a and b and a.key!=b.key %}
+      <div class="topic-table"><table class="table">
+        <thead><tr><th>对照项</th><th>{{ '版本甲' if chosen else '上次' }} · {{ version_title(a) }}</th><th>{{ '版本乙' if chosen else '本期' }} · {{ version_title(b) }}</th></tr></thead>
+        <tbody>
+        <tr><th>{% if a.reason!=b.reason %}<mark>变化</mark> {% endif %}变化原因与依据</th>{% for v in (a,b) %}<td><strong>{{ v.reason or '未记录原因' }}</strong></td>{% endfor %}</tr>
+        {% for key in (a.fields|list + b.fields|list)|unique(case_sensitive=true) %}
+        {% set changed=a.fields.get(key)!=b.fields.get(key) %}
+        <tr><th>{% if changed %}<mark>变化</mark> {% endif %}{{ label(key) }}</th>
+          {% for v in (a,b) %}<td>{{ cell(key,v.fields.get(key)) }}</td>{% endfor %}</tr>
+        {% endfor %}
+        {% if a.limitations or b.limitations %}
+        <tr><th>局限</th>{% for v in (a,b) %}<td>
+          {% if v.limitations is mapping %}{% for k,reason in v.limitations.items() %}{{ k|cockpit_label }} · {{ label(reason) }}<br>{% endfor %}
+          {% else %}{{ v.limitations|map('cockpit_label')|join(' · ') }}{% endif %}
+        </td>{% endfor %}</tr>
+        {% endif %}
+        <tr><th>{% if a.sources!=b.sources %}<mark>变化</mark> {% endif %}出处</th>{% for v in (a,b) %}<td>{{ sources(v.sources) }}
+          {% if g.kind=='valuation' %}<br><a href="#run-{{ v.ref.object_id }}">查看完整估值 · 计量 {{ when(v.valuation_at) }}</a>{% endif %}
+        </td>{% endfor %}</tr>
+        </tbody>
+      </table></div>
+    {% elif chosen %}<p>版本不可用，请在截止范围内选择两个不同版本。</p>
+    {% else %}<p>非历史记录不足两版，可手动选择两版对照。</p>{% endif %}
+  </details>
+  {% else %}<p>尚无同一逻辑、报告序列或估值层级的两个版本。</p>{% endfor %}
+</section>

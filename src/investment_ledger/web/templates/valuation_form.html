@@ -1,0 +1,128 @@
+{% set v = valuation %}
+{% set f = v.fields %}
+{% macro number(name, label) -%}
+  <label>{{ label }}<input name="{{ name }}" inputmode="decimal" value="{{ f.get(name, '') }}"></label>
+{%- endmacro %}
+{% macro note(name, label) -%}
+  <label>{{ label }}<textarea name="{{ name }}" rows="2" maxlength="16384">{{ f.get(name, '') }}</textarea></label>
+{%- endmacro %}
+{% macro confirm(name, label) -%}
+  <label>{{ label }}
+    <select name="{{ name }}"><option value="">待确认</option><option value="yes">已确认</option></select>
+  </label>
+{%- endmacro %}
+
+{% if v.get('unavailable') %}
+<p class="error">{{ v.unavailable }}</p>
+{% else %}
+<div class="research-detail">
+  {% if run_id %}
+    <p>已带入冻结版本的参数和原审核说明。请核对本次财报、行情及假设，确认后将保存新版本。</p>
+  {% endif %}
+  {% for warning in v.warnings %}<p class="error">{{ warning }}</p>{% endfor %}
+  <div class="cockpit-tools">
+    <label>估值层级
+      <select name="analysis_level" required>
+        <option value="L1"{% if f.analysis_level == 'L1' %} selected{% endif %}>L1 · 财务与估值指标</option>
+        <option value="L2"{% if f.analysis_level == 'L2' %} selected{% endif %}>L2 · 三情景 FCFF 折现</option>
+      </select>
+    </label>
+    <label>合并财报期
+      <select name="period" required>
+        <option value="">请选择财报期</option>
+        {% for p in v.periods %}
+          <option value="{{ p.value }}"{% if not p.value %} disabled{% elif p.value == f.get('period') %} selected{% endif %}>
+            {{ p.period_end }} · {{ '年度' if p.period_type == 'annual' else '滚动十二个月' }} · {{ p.currency }}{% if not p.value %} · 无可用核验值{% endif %}
+          </option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>估值计量时间
+      <input name="valuation_at" required list="valuation-times" value="{{ f.get('valuation_at', '') }}" placeholder="YYYY-MM-DDTHH:MM:SS+08:00">
+    </label>
+    <datalist id="valuation-times">{% for t in v.times %}<option value="{{ t }}"></option>{% endfor %}</datalist>
+  </div>
+  {% if not v.periods|selectattr('value')|list %}<p class="error">暂无可用财报期，请先核验合并财务事实并处理口径冲突。</p>{% endif %}
+  <p class="muted">研究截止 {{ v.as_of }}。时间须带时区，可选已登记的收盘或行情覆盖时点，也可手填。可用行情与汇率以预览核验为准。</p>
+
+  <details class="run"{% if f.analysis_level == 'L2' %} open{% endif %}>
+    <summary>L2 必填 · 展开填写主逻辑、三情景折现与权益桥（L1 忽略本节）</summary>
+    <p>仅适用于同权普通股、无潜在稀释的一般非金融企业。金额按所选财报币种的完整货币单位填写。</p>
+    <div class="cockpit-tools">
+      <label>主逻辑版本
+        <select name="primary_thesis">
+          <option value="">请选择有证据支持的逻辑</option>
+          {% for t in v.theses %}
+            <option value="{{ t.value }}"{% if t.value == f.get('primary_thesis') %} selected{% endif %}>{{ t.headline }} · v{{ t.version }} · {{ t.horizon }} 个月 · {{ t.recorded_at }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>假设形成时间
+        <input name="formed_at" value="{{ f.get('formed_at', '') }}" list="formation-times" placeholder="YYYY-MM-DDTHH:MM:SS+08:00">
+      </label>
+      <datalist id="formation-times"><option value="{{ v.as_of }}">本次研究截止</option></datalist>
+    </div>
+    {% if not v.theses %}<p class="error">暂无可用主逻辑。请先复核逻辑和证据，或仅进行 L1 研究。</p>{% endif %}
+    <p class="muted">请按实际形成时间填写，须在计量和相关输入核验之后，且不晚于研究截止。更新假设时请重新核对时间。</p>
+    <div class="grid">
+      {% for key, label in v.notes.items() %}{{ note(key, label) }}{% endfor %}
+    </div>
+
+    <h3>三情景折现</h3>
+    <p>从计量日开始，每年为滚动十二个月。用名义税后经营 FCFF 和同币种税后有效年 WACC。比率填小数，不带百分号。WACC 须为正且高于永续增长率 g。</p>
+    {% for key, label in v.cases.items() %}
+      <div class="run">
+        <h4>{{ label }}情景</h4>
+        <div class="metrics">
+          {% for year in (1, 2, 3) %}{{ number(key ~ '_fcff_' ~ year, '第 ' ~ year ~ ' 年 FCFF') }}{% endfor %}
+          {{ number(key ~ '_wacc', 'WACC') }}
+          {{ number(key ~ '_g', '永续增长率 g') }}
+        </div>
+        {{ note(key ~ '_rationale', label ~ '情景依据') }}
+      </div>
+    {% endfor %}
+    <div class="cockpit-tools">
+      {{ confirm('terminal_normalized', '第三年 FCFF 已正常化且可用于终值外推') }}
+      {{ confirm('ordinary_equity_positive', '普通股权益为正') }}
+    </div>
+
+    <h3>企业价值到普通股权益的桥接</h3>
+    <p>按计量日（上海时间）合并口径填写非负金额。选择账面代理时，留空使用该期核验值，填入金额须与之相等。经济估值须明确填写。缺失不能按零处理。</p>
+    <details>
+      <summary>核对各期账面金额</summary>
+      {% for p in v.periods if p.value %}
+        <p>{{ p.period_end }} · {{ '年度' if p.period_type == 'annual' else '滚动十二个月' }} · {{ p.currency }}</p>
+        <dl class="metrics">
+          {% for key, label in v.bridge.items() %}
+            <div><dt>{{ label }}</dt><dd>{{ p.amounts[key] if p.amounts[key] is not none else '缺少核验值' }}</dd></div>
+          {% endfor %}
+        </dl>
+      {% else %}<p>无可用核验值</p>{% endfor %}
+    </details>
+    {% for key, label in v.bridge.items() %}
+      <div class="run">
+        <h4>{{ label }}</h4>
+        <div class="cockpit-tools">
+          <label>计量依据
+            <select name="{{ key }}_value_basis">
+              <option value="">请选择</option>
+              {% for basis, title in [('book_proxy', '账面代理'), ('estimated_economic', '经济估值')] %}
+                <option value="{{ basis }}"{% if f.get(key ~ '_value_basis') == basis %} selected{% endif %}>{{ title }}</option>
+              {% endfor %}
+            </select>
+          </label>
+          {{ number(key ~ '_amount', '金额') }}
+        </div>
+        <div class="grid">
+          {{ note(key ~ '_rationale', '计量理由') }}
+          {{ note(key ~ '_sensitivity', '敏感性说明') }}
+        </div>
+      </div>
+    {% endfor %}
+    <div class="cockpit-tools">{{ confirm('bridge_approved', '已逐项核准四项桥接，均未计入 FCFF') }}</div>
+  </details>
+  <div class="research-input">
+    <label>审核说明<textarea name="review_note" rows="3" required maxlength="16384">{{ f.get('review_note', '') }}</textarea></label>
+  </div>
+</div>
+{% endif %}

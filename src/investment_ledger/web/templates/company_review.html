@@ -1,0 +1,115 @@
+{% set review=c.review %}
+{% set main=review.primary %}
+{% set head=review.latest_primary %}
+{% set run=review.valuation %}
+{% set labels={
+  'missing':'缺少所需科目', 'definition_unavailable':'原指标定义不可用', 'qualitative':'定性假设，需人工核对原件',
+  'no_annual_facts':'截止时点没有年度合并事实', 'incomparable':'口径不一致', 'currency_mismatch':'与阈值币种不符',
+  'interest_policy':'现金利息分类不明', 'zero_revenue':'收入为零，无法计算毛利率',
+  'unverified':'事实未核验或所引证据不可用', 'unknown':'该期实际未知', 'period_gap':'报告期不连续',
+  'not_hit':'该期未达到阈值条件', 'history_end':'已到可查记录起点', 'consolidated':'合并',
+  'support':'支持', 'challenge':'反向', 'uncertain':'不确定', 'report':'合并报表', 'period_start':'报告期初',
+  'bridge_net':'权益桥接净额', 'selection_reason':'逻辑选择依据', 'as_of':'输入截止', 'valuation_at':'计量时间',
+  'headline':'论点', 'status':'原判断', 'drivers':'经营驱动', 'risks':'主要风险', 'scope':'范围',
+  'horizon_months':'期限（月）', 'review_due':'复核日', 'currency':'财务币种', 'accounting_standard':'会计准则',
+  'revision_basis':'重述口径', 'policy':'现金利息分类', 'operating':'经营活动', 'financing':'筹资活动',
+  'verification':'核验或审核', 'locator':'事实定位', 'period_end':'报告期末', 'period_type':'期间类型',
+  'quote_ccy':'每股报价币种', 'price':'收盘价', 'fx':'模型币到报价币汇率', 'primary':'主逻辑',
+  'operating_drivers':'经营驱动', 'risk':'风险', 'invalidation':'失效条件', 'material_counterexample':'存在重大反例',
+  'overdue':'已过复核日'
+} %}
+{% macro label(key) -%}{{ labels.get(key, key|cockpit_label) }}{%- endmacro %}
+{% macro when(at) -%}<time title="{{ at }}">{{ at|local_instant }}</time>{%- endmacro %}
+{% macro sources(items) %}
+  {% for s in items %}
+    <span class="small">{% if s.stance %}{{ label(s.stance) }} · {{ s.hypothesis }}　{% endif %}
+    <a href="/research/sources/{{ s.ref.object_id|urlencode }}/{{ s.ref.version }}?as_of={{ t }}">{{ s.source }} · {{ s.original_locator }} · 原件 v{{ s.ref.version }}</a>
+    （{{ s.verification|cockpit_label }}{% if not s.available %} · 引用版本不可用{% endif %}）{% if s.locator %}{{ s.locator }}{% endif %}
+    {% if s.fact_ref %}<a href="#fact-{{ s.fact_ref.object_id }}-{{ s.fact_ref.version }}">事实 v{{ s.fact_ref.version }}</a>
+    {% if s.fact_verification %}{{ s.fact_verification|cockpit_label }}{% endif %}{% endif %}</span>{% if not loop.last %}<br>{% endif %}
+  {% else %}<span class="muted">未关联原件</span>{% endfor %}
+{% endmacro %}
+{% macro thesis_link(x) -%}
+  <a href="#thesis-{{ x.ref.object_id }}-{{ x.ref.version }}">{{ x.headline }} · v{{ x.ref.version }}</a>
+  · {{ x.status|cockpit_label }}
+{%- endmacro %}
+
+<section class="card research-detail">
+<div class="grid">
+  <div>
+    <h2>主逻辑</h2>
+    {% if main %}
+    <p>估值绑定　{{ thesis_link(main) }}</p>
+    <p>{{ main.drivers }} · {{ label(main.scope) }} · {{ main.horizon_months }} 个月<br>选择依据　{{ run.selection_reason }}</p>
+    <details><summary>绑定当时的理由与出处</summary><p>{{ main.reason }} · 风险 {{ main.risks }}</p>{{ sources(main.sources) }}</details>
+    {% if main.ref != head.ref %}
+    <p><strong class="badge badge-warn">绑定后已修订</strong> 最新　{{ thesis_link(head) }}<br>修订原因　{{ head.reason }}</p>
+    {% endif %}
+    <p>复核日 {{ head.review_due }}　{% for reason in head.issues %}{{ label(reason) }}　{% endfor %}</p>
+    {% else %}
+    <p>未绑定主逻辑。本证券缺少已审核的非历史 L2 估值。</p>
+    {% endif %}
+  </div>
+  <div>
+    <h2>每股估值区间 · {{ c.security.exchange }} {{ c.security.code }}</h2>
+    {% if run and run.prices %}
+    <p><strong>{{ run.prices.bear|display_number }} – {{ run.prices.bull|display_number }} {{ run.currency }}</strong>
+      · 基准 {{ run.prices.base|display_number }}
+      <span class="badge {{ 'badge-ok' if run.usable else 'badge-warn' }}">{{ '区间可用' if run.usable else '仅存档，待复核' }}</span></p>
+    <p class="small">L2 三情景 · 计量 {{ when(run.valuation_at) }}（上海时间）<br>
+      终值从第 3 年现金流外推。失效条件　{{ run.invalidation }}</p>
+    {% else %}<p>区间未知。{% if run %}仅有 L1 指标，未覆盖三情景。{% else %}本证券未保存非历史估值。{% endif %}</p>{% endif %}
+    {% if run %}
+    {% if run.limitations %}<p><strong>局限</strong>　{{ run.limitations|map('cockpit_label')|join(' · ') }}</p>{% endif %}
+    <a href="#run-{{ run.run_ref.object_id }}">查看已保存输入与审核</a>
+    {% if can_write and run.approval=='reviewed' %}
+    · <a href="/research/workbench?security={{ c.security.security_id|urlencode }}&amp;run_id={{ run.run_ref.object_id|urlencode }}">从当前估值打开工作台</a>
+    {% endif %}
+    {% endif %}
+  </div>
+</div>
+<div class="run">
+  <h3>重大反例与反向证据</h3>
+  {% for x in review.counterexamples %}
+    <p>{{ thesis_link(x) }}　{{ x.reason }} · 风险 {{ x.risks }} · 复核日 {{ x.review_due }}<br>{{ sources(x.sources) }}</p>
+  {% else %}<p class="muted">截止时点的在研逻辑中未登记重大反例。证据覆盖范围有限。</p>{% endfor %}
+  <a href="#tracking">经营假设跟踪</a> · <a href="#comparison">上次与本期变化</a> · <a href="#theses">全部逻辑</a> · <a href="#financial">合并财务</a> · <a href="#valuations">估值历史</a>
+</div>
+</section>
+
+<section id="tracking" class="card research-detail">
+<h2>经营假设跟踪</h2>
+<p class="muted small">仅列截止时点可见的年度合并事实。连续期从最近报告期向前统计，可能早于假设形成。历史值与预期区间对照不代表预测业绩。阈值仅供人工复核，不能据此判定逻辑成立或失效。</p>
+{% for row in review.tracking %}{% set h=row.hypothesis %}
+<div class="run">
+  <h3>{{ row.headline }} · v{{ row.thesis_ref.version }} · {{ '最新判断' if row.current else '估值绑定的历史判断' }}</h3>
+  <p><strong>原预期</strong>　{{ h.claim }}　<strong>证伪条件</strong>　{{ h.falsifier }}</p>
+  <p class="small">形成 {{ when(row.formed_at) }} · 复核日 {{ row.review_due }}</p>
+  {% if h.metric_id %}
+  <p><strong>阈值</strong>　{{ threshold(h) }} · {{ label(h.period_type) }}{{ label(h.scope) }} · 报告值
+  {% if row.metric_definition_ref %} · 定义 v{{ row.metric_definition_ref.version }}{% endif %}</p>
+  {% if h.metric_id=='cash_after_capex' %}<p class="small">经营现金减资本开支为现金余量代理，不能直接视作 FCFF。</p>{% endif %}
+  {% endif %}
+  {% for reason in row.limitations %}<p>实际未知 · {{ label(reason) }}</p>{% endfor %}
+  {% if row.observations %}
+    {% set last=row.observations[0] %}
+    <p><strong>{{ last.period_end }} 实际</strong>　{{ last.value if last.value is not none else '未知' }}
+      {{ '比率' if h.threshold_unit=='ratio' else last.currency or '' }} · 连续达到阈值条件
+      {{ row.streak if row.streak is not none else '未知' }} / {{ h.confirmation_count }} 期（{{ label(row.stop_reason) }}）</p>
+    <div class="topic-table"><table class="table">
+      <thead><tr><th>报告期</th><th>已核验实际</th><th>口径与币种</th><th>证据定位及缺口</th></tr></thead>
+      <tbody>{% for o in row.observations %}
+      <tr><td>{{ o.period_start or '起点未知' }} 至 {{ o.period_end }}</td>
+      <td>{% if o.value is not none %}{{ o.value }} {{ '比率' if h.threshold_unit=='ratio' else o.currency }}<br>{{ '符合阈值条件' if o.hit else '未达阈值条件' }}{% if o.range_position %}<br>{{ {'below':'低于预期下限','within':'在预期区间内','above':'高于预期上限'}[o.range_position] }}{% endif %}{% else %}未知{% endif %}</td>
+      <td>{{ o.currency or '币种未知' }} · {{ o.accounting_standard or '准则未知' }} · {{ o.revision_basis or '重述口径未知' }} · 利息归类 {{ label(o.policy) if o.policy else '未知' }}</td>
+      <td>{% for reason in o.limitations %}<strong>{{ label(reason) }}</strong>　{% endfor %}
+        {% if o.missing %}{{ o.missing|map('cockpit_label')|join('、') }}{% endif %}
+        {{ sources(o.sources) }}</td></tr>
+      {% endfor %}</tbody>
+    </table></div>
+  {% endif %}
+</div>
+{% else %}<p>暂无在研经营假设。</p>{% endfor %}
+</section>
+
+{% include "company_comparison.html" %}

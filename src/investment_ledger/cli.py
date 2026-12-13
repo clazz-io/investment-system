@@ -201,6 +201,8 @@ def _parser() -> argparse.ArgumentParser:
     web.add_argument("--host", default="127.0.0.1")
     web.add_argument("--port", type=int, default=8787)
     web.add_argument("--read-only", action="store_true")
+    web.add_argument("--research-write", action="store_true",
+                     help="enable the authenticated local research workbench with separate credentials")
     web.add_argument("--research-db", type=Path)
     web.add_argument("--disable-cockpit", action="store_true", help="disable R1 Web research projections")
     web.add_argument("--remote-account", action="append", default=[])
@@ -654,6 +656,8 @@ def _execute(args: argparse.Namespace) -> None:
                 "binding a non-loopback host requires --allow-remote and a TLS reverse proxy"
             )
         db_path = Path(args.db).expanduser().resolve()
+        if args.research_write and (args.read_only or args.allow_remote or args.demo_db or args.disable_cockpit):
+            raise ValueError("--research-write requires the local private cockpit in write mode")
         if args.allow_remote:
             if (
                 args.host not in {"127.0.0.1", "::1"}
@@ -665,6 +669,8 @@ def _execute(args: argparse.Namespace) -> None:
             args.read_only = True
         if args.demo_db:
             args.read_only = True
+        if args.research_write and not db_path.is_file():
+            raise ValueError("initialize the ledger before starting the research workbench")
         create_new = not args.read_only and not db_path.exists()
         startup = connect(db_path) if create_new else DatabasePool(db_path).connect()
         try:
@@ -678,6 +684,8 @@ def _execute(args: argparse.Namespace) -> None:
         finally:
             startup.close()
         prefix = "remote_restricted-" if args.allow_remote else "demo-" if args.demo_db else ""
+        if args.research_write:
+            prefix = "research-writer-"
         if args.research_db:
             if args.allow_remote or args.demo_db:
                 raise ValueError("research-db requires local profile")
@@ -691,6 +699,7 @@ def _execute(args: argparse.Namespace) -> None:
             host=args.host,
             port=args.port,
             read_only=args.read_only,
+            research_write=args.research_write,
             allow_remote=args.allow_remote,
             disable_cockpit=args.disable_cockpit,
             demo=args.demo_db,

@@ -21,6 +21,7 @@ from ..app.queries import health as health_queries
 from ..app.queries import portfolios as portfolio_queries
 from ..app.queries import audit as audit_queries
 from ..app.queries import macro as macro_queries
+from ..app.queries.review_queue import review_queue
 from ..app.queries.watchlists import visible_topics
 from ..app.queries.validation import validation_result
 from ..cockpit_history import end_of_day
@@ -41,6 +42,16 @@ from .security import (
 
 _WEB_DIR = Path(__file__).resolve().parent
 _templates = Jinja2Templates(directory=str(_WEB_DIR / "templates"))
+
+_REVIEW_QUEUES = {"manual": "人工复核", "event": "研究事件"}
+_REVIEW_STATES = {
+    "pending": "待处理",
+    "needs_followup": "继续跟进",
+    "completed": "已完成",
+    "closed": "已关闭",
+    "due": "当日到期",
+    "overdue": "已逾期",
+}
 
 
 def display_number(value):
@@ -101,7 +112,27 @@ _COCKPIT_LABELS = {
     "valuation_missing": "无可用估值",
     "no_current_valuation": "无当前可用估值",
     "thesis_review_required": "投资逻辑待复核",
-    "market_context_stale": "市场数据过期",
+    "calendar_changed": "交易日历变更",
+    "evidence_unverified": "关键证据待核验",
+    "unsupported_model": "当前模型未覆盖",
+    "security_pe_diluted": "稀释 PE",
+    "ev_ebitda": "EV / EBITDA",
+    "fcff_yield": "企业自由现金流收益率",
+    "fair_price": "每股内在价值",
+    "margin": "安全边际",
+    "upside": "上涨空间",
+    "terminal_share": "终值占比",
+    "operating_ev": "经营企业价值",
+    "ordinary_equity": "普通股权益",
+    "sensitivity": "敏感性",
+    "share_counts_changed": "股类在外股数变更",
+    "share_classes_changed": "股类或股权版本变更",
+    "conflicting_close": "同一时点收盘价冲突",
+    "unsupported_rights": "股类经济权利不适用",
+    "issuer_market_cap": "集团总市值",
+    "market_ev": "市场企业价值",
+    "fcfe_yield": "股权自由现金流收益率",
+    "market_context_stale": "市场数据过期，日历或报价待核对",
     "dependency_changed": "依赖版本已变化",
     "historical": "历史分析",
     "new_financial_data": "财务数据有更新",
@@ -137,6 +168,8 @@ _COCKPIT_LABELS = {
 
 
 def cockpit_label(code):
+    if isinstance(code, str) and code.startswith("cases."):
+        return " · ".join(_COCKPIT_LABELS.get(part,part) for part in code.split(".")[1:])
     return _COCKPIT_LABELS.get(code, code)
 
 
@@ -181,6 +214,7 @@ def create_app(
     host: str = "127.0.0.1",
     port: int = 8787,
     read_only: bool = False,
+    research_write: bool = False,
     allow_remote: bool = False,
     demo: bool = False,
     disable_cockpit: bool = False,
@@ -202,6 +236,11 @@ def create_app(
     if demo and allow_remote:
         raise ValueError("choose a single profile")
     profile = "demo" if demo else "remote_restricted" if allow_remote else "local_private"
+    if research_write and (
+        profile != "local_private" or read_only or disable_cockpit
+        or host not in {"localhost", "127.0.0.1", "::1"}
+    ):
+        raise ValueError("research workbench requires a local private writer")
     principal = Principal(
         profile, "remote" if allow_remote else "demo" if demo else "local", tuple(remote_accounts)
     )
@@ -219,6 +258,8 @@ def create_app(
     }
     public.add(("POST", "/api/v1/session"))
     prefix = "" if profile == "local_private" else profile + "-"
+    if research_write:
+        prefix = "research-writer-"
     config = WebConfig(
         db_path=db_path,
         allowed_hosts=frozenset(allowed_hosts),
@@ -229,7 +270,7 @@ def create_app(
     pool = DatabasePool(db_path)
     sessions = SessionManager(
         load_signing_key(secret_path or (db_path.parent / (prefix + "web-secret")), env_value=secret_env)
-        + profile.encode()
+        + profile.encode() + (b"-writer" if research_write else b"")
     )
     if bootstrap_token is None:
         bootstrap_token = TokenFile(token_path or (db_path.parent / (prefix + "web-token"))).ensure()
@@ -259,6 +300,8 @@ def create_app(
         if not host_allowed(authority, config.allowed_hosts):
             return refuse(403, "forbidden_origin")
         target = (request.method, request.scope["path"])
+        if not research_write and target[1].startswith("/research/workbench"):
+            return refuse(404, "workbench_disabled")
         if disable_cockpit and (
             target[1] == "/research" or target[1].startswith(("/research/", "/api/v1/research/"))
         ):
@@ -288,6 +331,10 @@ def create_app(
             if origin is not None and origin != f"{request.url.scheme}://{authority}":
                 return refuse(403, "forbidden_origin")
             limit = 8192 if target[1] == "/api/v1/session" else 2 << 20
+            if research_write and target == ("POST", "/research/workbench/preview") and (
+                request.headers.get("content-type", "").startswith("multipart/form-data;")
+            ):
+                limit = (32 << 20) + 65536
             chunks = bytearray()
             async for chunk in request.stream():
                 if len(chunks) + len(chunk) > limit:
@@ -589,6 +636,7 @@ def create_app(
 
     def _render(request: Request, template: str, context: dict[str, object]):
         context.setdefault("demo", config.demo)
+        context.setdefault("can_write", research_write)
         context.setdefault("read_only", config.read_only)
         context.setdefault("research_disabled", disable_cockpit)
         context.setdefault("local_research", not (config.demo or allow_remote or disable_cockpit))
@@ -598,6 +646,13 @@ def create_app(
     from ..research_store import Book, cutoff as research_time
 
     research_pool = DatabasePool(research_db) if research_db and not (allow_remote or demo) else pool
+    if research_write:
+        from .workbench import install_workbench
+
+        install_workbench(
+            app, RequireSession, _render, principal, clock, db_path, research_db or db_path,
+            lambda ref: _resolve_account(pool, ref),
+        )
 
     def read_cockpit(as_of, query, *args):
         from contextlib import ExitStack
@@ -605,7 +660,7 @@ def create_app(
         principal.authorize("read")
         with ExitStack() as resources:
             conn = resources.enter_context(closing(research_pool.connect()))
-            if query == cockpit_queries.cockpit:
+            if query in (cockpit_queries.cockpit, cockpit_queries.portfolio):
                 ledger = conn if research_pool is pool else resources.enter_context(closing(pool.connect()))
                 args = (ledger, *args)
             try:
@@ -651,18 +706,34 @@ def create_app(
         return read_cockpit(as_of, cockpit_queries.opportunities, q, unique, order, page)
 
     @app.get("/api/v1/research/cockpit", dependencies=[RequireSession])
-    def cockpit_view(account: str | None = None, as_of: str | None = None):
+    def cockpit_view(
+        account: str | None = None, as_of: str | None = None, queue: str = "all", status: str = "all"
+    ):
         return read_cockpit(
-            as_of, cockpit_queries.cockpit, _resolve_account(pool, account) if account else None
+            as_of, cockpit_queries.cockpit, _resolve_account(pool, account) if account else None, queue, status
         )
 
     @app.get("/api/v1/research/portfolio-review", dependencies=[RequireSession])
     def portfolio_read(account: str, as_of: str | None = None):
-        return cockpit_view(account, as_of)["portfolio"]
+        return read_cockpit(as_of, cockpit_queries.portfolio, _resolve_account(pool, account), {})
+
+    @app.get("/api/v1/research/today", dependencies=[RequireSession])
+    def today_summary(
+        account: str | None = None, as_of: str | None = None, queue: str = "all", status: str = "all",
+        history_page: int = 1,
+    ):
+        return read_cockpit(
+            as_of, cockpit_queries.cockpit, _resolve_account(pool, account) if account else None,
+            queue, status, history_page,
+        )
 
     @app.get("/api/v1/research/reviews", dependencies=[RequireSession])
     def manual_reviews(as_of: str | None = None):
         return read_cockpit(as_of, cockpit_queries.manual)
+
+    @app.get("/api/v1/research/review-queue", dependencies=[RequireSession])
+    def review_queue_view(as_of: str | None = None, queue: str = "all", status: str = "all"):
+        return read_cockpit(as_of, review_queue, queue, status)
 
     @app.get("/research/sources/{evidence_id}/{version}", dependencies=[RequireSession])
     def evidence_bytes(evidence_id: str, version: int, as_of: str | None = None):
@@ -685,9 +756,9 @@ def create_app(
     def login_page(request: Request):
         return _render(request, "login.html", {})
 
-    def page_focus(account, as_of):
+    def page_focus(account, as_of, queue="all", status="all", history_page=1):
         if not disable_cockpit:
-            return cockpit_view(account, as_of)
+            return today_summary(account, as_of, queue, status, history_page)
         try:
             at = research_time(as_of, clock.now())
         except ValueError as exc:
@@ -701,8 +772,11 @@ def create_app(
         return dict(as_of=at, portfolio=data)
 
     @app.get("/", dependencies=[RequireSession])
-    def today_page(request: Request, as_of: str | None = None, account: str | None = None):
-        focus = page_focus(account, as_of)
+    def today_page(
+        request: Request, as_of: str | None = None, account: str | None = None,
+        queue: str = "all", status: str = "all", history_page: int = 1,
+    ):
+        focus = page_focus(account, as_of, queue, status, history_page)
         cutoff = datetime.fromisoformat(focus["as_of"])
         evidence_day = now_shanghai(cutoff).date()
         if cutoff < end_of_day(evidence_day):
@@ -727,6 +801,8 @@ def create_app(
             {
                 "dashboard": payload,
                 "focus": focus,
+                "review_queues": _REVIEW_QUEUES,
+                "review_states": _REVIEW_STATES,
                 "topics": journal_topics(cutoff),
                 "board": board,
                 "day": now_shanghai(cutoff).date(),
@@ -746,8 +822,8 @@ def create_app(
             conn.close()
 
     @app.get("/portfolio/{account_ref}", dependencies=[RequireSession])
-    def portfolio_page(request: Request, account_ref: str, as_of: str | None = None):
-        focus = page_focus(account_ref, as_of)
+    def portfolio_page(request: Request, account_ref: str, as_of: str | None = None, history_page: int = 1):
+        focus = page_focus(account_ref, as_of, history_page=history_page)
         as_of = now_shanghai(datetime.fromisoformat(focus["portfolio"]["ledger_cutoff"])).date()
         account_id = _resolve_account(pool, account_ref)
         conn = pool.connect()
@@ -960,16 +1036,14 @@ def create_app(
         )
 
     @app.get("/research/reviews", dependencies=[RequireSession])
-    def research_reviews(request: Request, as_of: str | None = None):
-        from ..research_cycle import reviews
-        cutoff = local_research_cutoff(as_of)
-        with closing(research_pool.connect()) as conn:
-            items = reviews(conn, cutoff.isoformat())
-        items.sort(key=lambda row: (row["outcome"] != "pending", not row["evidence"]["hypothesis_hits"]))
+    def research_reviews(
+        request: Request, as_of: str | None = None, queue: str = "all", status: str = "all"
+    ):
+        result = review_queue_view(as_of, queue, status)
         return _render(
             request,
             "research_reviews.html",
-            {"manual": manual_reviews(as_of), "items": items, "cutoff": cutoff},
+            {"reviews": result, "review_queues": _REVIEW_QUEUES, "review_states": _REVIEW_STATES},
         )
 
     @app.get("/research/reviews/{item_id}", dependencies=[RequireSession])

@@ -3,37 +3,79 @@
 {% block title %}{{ company.profile.data.name }} · 公司档案{% endblock %}
 {% block content %}
 {% set c=company %}{% set t=c.as_of|urlencode %}
+{% macro threshold(h) -%}
+  {{ h.metric_id|cockpit_label }} {{ {'lt':'<','le':'≤','gt':'>','ge':'≥'}.get(h.operator,'未知') }}
+  {{ h.threshold }} {{ '比率（小数）' if h.threshold_unit=='ratio' else '金额 · ' ~ h.currency }}
+  {% if h.expected_low is defined and h.expected_low is not none %} · 预期区间 [{{ h.expected_low }}, {{ h.expected_high }}]{% endif %}
+  · 连续 {{ h.confirmation_count }} 期 · {{ {'quarterly':'每季','semiannual':'每半年','annual':'每年'}.get(h.review_cadence,'定期') }}复核
+{%- endmacro %}
 <a href="/research/pools?as_of={{ t }}">← 公司研究队列</a>
 <section class="card research-detail">
 <h1>{{ c.profile.data.name }} · {{ '身份已核验' if c.identity_status=='verified' else '身份或股类未核验' }}</h1>
 <p>{{ c.profile.data.business|default('业务待核实') }} · {{ c.profile.data.industry|default('行业未知')|cockpit_label }}</p>
 <p>同一主体　{% for x in c.listings %}<a href="/research/companies/{{ x.security_id }}?as_of={{ t }}">{{ x.exchange }} {{ x.code }} {{ x.quote_ccy }}</a>　{% endfor %}</p>
-<form class="cockpit-tools"><label>回看截止 <input name="as_of" value="{{ c.as_of }}"></label> <button>查看当时版本</button> <a href="?">最新</a></form>
+<form class="cockpit-tools"><label>回看截止 <input name="as_of" value="{{ c.as_of }}"></label> <button>查看当时版本</button> <a href="?">最新</a>
+{% if can_write %}<a href="/research/workbench?security={{ c.security.security_id|urlencode }}">打开本机研究工作台</a>{% endif %}</form>
 </section>
-<section class="card research-detail"><h2>投资逻辑与重大反例</h2>
+{% include "company_review.html" %}
+<section id="theses" class="card research-detail"><h2>投资逻辑与重大反例</h2>
+{% set evidence_labels = {
+    'revoked': '关键证据已撤销', 'rejected': '关键证据已拒绝', 'conflict': '关键证据冲突',
+    'unverified': '关键证据未核验', 'revised': '关键证据已修订',
+    'verification_changed': '引用的核验记录已变更', 'original_unavailable': '原件缺失或损坏',
+    'filing_superseded': '关联财报已修订', 'filing_changed': '关联财报已变更',
+    'filing_unavailable': '关联财报缺失或损坏'
+} %}
+<p class="muted">证据与复核状态截至 <time title="{{ c.as_of }}">{{ c.as_of|local_instant }}</time>（上海时间）</p>
 {% for r in c.thesis_history|reverse %}{% set x=r.data %}
-<h3>v{{ r.ref.version }}　{{ x.headline }} · <span title="{{ x.status }}">{{ x.status|cockpit_label }}</span> · <code>{{ r.ref.object_id }}</code></h3>
+<div class="run" id="thesis-{{ r.ref.object_id }}-{{ r.ref.version }}">
+<h3>v{{ r.ref.version }}　{{ x.headline }} · {{ '最新版本' if r.is_current else '历史版本' }} · <code>{{ r.ref.object_id }}</code></h3>
+<p><strong title="{{ x.status }}">原判断：{{ x.status|cockpit_label }}</strong>　当前状态：
+  {%- if r.evidence_status == 'available' %}引用证据有效
+  {% elif r.evidence_status == 'missing' %}未关联证据
+  {% else %}
+    {%- for issue in r.evidence_issues -%}
+      {{ evidence_labels.get(issue.reason, '关键证据不可用') }}（<a href="#evidence-{{ issue.evidence_id }}-{{ issue.version }}">引用 v{{ issue.version }}</a>
+      {%- if issue.reason == 'revised' %} {{ issue.cited_verification|cockpit_label }}，最新 v{{ issue.latest_version }} {{ issue.latest_verification|cockpit_label }}{% endif %}）{% if not loop.last %}、{% endif %}
+    {%- endfor %}
+  {% endif %}
+  {% if r.needs_review %}
+    {% if 'material_counterexample' in r.issues %} · 存在重大反例{% endif %}
+    {% if 'overdue' in r.issues %} · 已过复核日{% endif %}
+    · <strong class="badge badge-warn">待人工复核</strong>
+  {% elif not r.is_current %} · 已由新版本替代
+  {% elif r.excluded %} · 已关闭，不再复核
+  {% elif x.status == 'draft' %} · 草稿待确认
+  {% else %} · 未触发证据复核{% endif %}
+</p>
 <p>{{ x.reason }}　{{ x.risks }} · 记录 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time> · 复核日 {{ x.review_due or '待定' }}</p>
+<p>经营驱动 {{ x.drivers }} · {{ x.horizon_months }} 个月 · {{ '合并' if x.scope=='consolidated' else x.scope }}</p>
+{% for proof in x.proofs %}{% set src=x.sources[loop.index0] %}
+<a href="#evidence-{{ proof.subject_ref.object_id }}-{{ proof.subject_ref.version }}">{{ src.key }} · {{ {'support':'支持','challenge':'反向','uncertain':'不确定'}[src.stance] }}证据 v{{ proof.subject_ref.version }}</a>　
+{% endfor %}
 {% for h in x.hypotheses %}<p>{{ h.claim }} · 证伪条件 {{ h.falsifier }}</p>
-{% if h.metric_id %}<p>{{ h.metric_id }} · {{ h.period_type }} · {{ h.scope }} · {{ h.operator }} {{ h.threshold }} {{ h.threshold_unit }} {{ h.currency }} · 连续 {{ h.confirmation_count }} 次仅供人工复核</p>{% endif %}{% endfor %}
+{% if h.metric_id %}<p>{{ threshold(h) }} · {{ h.period_type|cockpit_label }} · {{ '合并' if h.scope=='consolidated' else h.scope }} · 仅供人工复核</p>{% endif %}{% endfor %}
 {% if x.falsifier %}{{ x.falsifier }}{% endif %}
+</div>
 {% else %}<p>逻辑待建立</p>{% endfor %}
 {% for r in c.feedback %}<p>人工反馈 <span title="{{ r.data.outcome }}">{{ r.data.outcome|cockpit_label }}</span> · {{ r.data.note }} · <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>{% endfor %}
 </section>
-<section class="card research-detail"><h2>合并财务与原件</h2>
+<section id="financial" class="card research-detail"><h2>合并财务与原件</h2>
 {% for r in c.facts %}{% set x=r.data %}
-<h3>{{ x.period_end }} · {{ x.period_type|cockpit_label }} · v{{ r.ref.version }} · {{ r.verification|cockpit_label }}</h3>
+<h3 id="fact-{{ r.ref.object_id }}-{{ r.ref.version }}">{{ x.period_end }} · {{ x.period_type|cockpit_label }} · v{{ r.ref.version }} · {{ r.verification|cockpit_label }}</h3>
+<p>{{ x.accounting_standard }} · {{ x.revision_basis }} · <a href="#evidence-{{ x.proof.subject_ref.object_id }}-{{ x.proof.subject_ref.version }}">引用原件 v{{ x.proof.subject_ref.version }}</a></p>
 <p>金额单位 {{ x.currency }} · 股数单位 股 · {{ x.locator }} · 收录 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time></p>
 <dl class="metrics">{% for k,v in x['values'].items() %}<div><dt>{{ k|cockpit_label }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>
 {% else %}<p>未登记合并事实</p>{% endfor %}
-{% for r in c.evidence %}<p><a href="/research/sources/{{ r.ref.object_id }}/{{ r.ref.version }}?as_of={{ t }}">原件 v{{ r.ref.version }}</a> · {{ r.data.source }} · {{ r.data.locator }} · {{ r.verification|cockpit_label }} · SHA-256 <code>{{ r.data.original_sha256 }}</code></p>{% endfor %}
+{% for r in c.evidence %}<p id="evidence-{{ r.ref.object_id }}-{{ r.ref.version }}"><a href="/research/sources/{{ r.ref.object_id }}/{{ r.ref.version }}?as_of={{ t }}">原件 v{{ r.ref.version }}</a> · {{ r.data.source }} · {{ r.data.locator }} · {{ r.verification|cockpit_label }} · SHA-256 <code>{{ r.data.original_sha256 }}</code></p>{% endfor %}
 </section>
-<section class="card research-detail"><h2>已保存估值与历史</h2>
-{% for r in c.valuations|reverse %}{{ valuation(r) }}
+<section id="valuations" class="card research-detail"><h2>已保存估值与历史</h2>
+{% for r in c.valuations|reverse %}<div id="run-{{ r.ref.object_id }}">{{ valuation(r) }}
+{% if can_write and r.data.security_id==c.security.security_id %}<p><a href="/research/workbench?security={{ r.data.security_id|urlencode }}&amp;run_id={{ r.ref.object_id|urlencode }}">带入本次参数重估或修改审核意见</a></p>{% endif %}
 {% if r.assumptions %}<details><summary>主逻辑、情景依据与权益桥接</summary><p>{{ r.assumptions.selection_reason }} · {{ r.assumptions.rationale }} · 失效条件 {{ r.assumptions.invalidation }}</p>
 <p>主逻辑 <code>{{ r.data.primary_thesis_ref.object_id }}</code> v{{ r.data.primary_thesis_ref.version }} · 经营驱动 {{ r.assumptions.operating_drivers }} · 与历史差异 {{ r.assumptions.historical_difference }}</p>
 {% for key,case in r.assumptions.cases.items() %}<p>{{ key|cockpit_label }} · 三年 FCFF（{{ r.assumptions.model_currency }}） {{ case.fcff|join(' / ') }} · WACC {{ case.wacc }} · g {{ case.g }} · {{ case.rationale }}</p>{% endfor %}
 {% for item in r.assumptions.bridge %}<p>{{ item.claim_or_asset_id|cockpit_label }} · {{ item.amount }} {{ item.currency }} · {{ item.value_basis|cockpit_label }} · {{ item.rationale }} · {{ item.sensitivity }} · 对账差额 {{ r.data.result.bridge_differences[item.claim_or_asset_id] }}</p>{% endfor %}</details>{% endif %}
-{% else %}<p>估值未覆盖</p>{% endfor %}
+</div>{% else %}<p>估值未覆盖</p>{% endfor %}
 <a href="/research/opportunities?as_of={{ t }}">查看机会与独立试算</a></section>
 {% endblock %}

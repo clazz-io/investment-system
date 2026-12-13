@@ -1,0 +1,101 @@
+{% set steps = {
+  'counterexample': '核对反例与证伪条件，复查原持有理由',
+  'manual': '核对原件并完成未结的人工复核',
+  'verify': '核验逻辑引用的证据和判断',
+  'overdue': '已过复核日，更新逻辑判断与下次复核日',
+  'verify_financial': '财务仍有疑点，核对期间、口径和原件',
+  'missing_financial': '补录并核验合并财务',
+  'missing_thesis': '建立持有逻辑和证伪条件',
+  'assumptions': '对照逻辑版本，重新确认估值假设',
+  'check_classes': '先核对各股类在外股数、权利和收盘依据，再检查每股分摊',
+  'refresh_margin': '每股区间仍可用，更新价格并复核安全边际',
+  'refresh_market': '补齐交易日历、收盘证据和股数，再复核区间',
+  'revalue': 'L2 待重估，按各股类更新三情景估值',
+  'refresh_l1': '核对依赖项，更新失效的基础 L1',
+  'missing_l1': '补充基础 L1 指标',
+  'missing_l2': '核对主逻辑与市场输入，再补充 L2'
+} %}
+<div class="run">
+  <div class="research-header">
+    <h2>今日重大变化与待办</h2>
+    {% if focus.review_queue != 'event' and focus.review_status in ('all', 'open') %}
+      <span>全库复核卡 · <a href="/research/reviews?as_of={{ t }}&amp;queue=manual&amp;status=open">手工待办 {{ focus.review_counts.manual.open }}</a></span>
+    {% endif %}
+  </div>
+  {% if firms.total %}
+    <p>已识别 {{ firms.total }} 家持仓公司 · 待核验 {{ firms.pending_verification }} 家 · 假设变化 {{ firms.assumption_changed }} 家 · 重大反例 {{ firms.material_counterexample }} 家
+      <span class="small muted">（每类按公司去重，可重叠）</span>
+    </p>
+    {% if health.baseline %}
+      <p class="small muted">自上次冻结复核以来 · 保存于 <time title="{{ health.baseline.recorded_at }}">{{ health.baseline.recorded_at|local_instant }}</time>
+        · 当时研究截止 <time title="{{ health.baseline.research_cutoff }}">{{ health.baseline.research_cutoff|local_instant }}</time>。仅比较两次可对应的持仓研究记录。</p>
+    {% else %}<p class="muted">尚无冻结复核，仅列当前已知事项。</p>{% endif %}
+  {% endif %}
+  <p class="muted">监控覆盖不足，尚无法判断是否有重要变化。</p>
+  {% for company in health.priorities %}
+    <article class="run">
+      <div class="research-header">
+        <h3>{{ company.name }}
+          {% if company.material_counterexample %}
+            <span class="badge badge-missing">{{ '逻辑已证伪' if company.issues|selectattr('status', 'equalto', 'falsified')|list else '逻辑受挑战' }}</span>
+          {% endif %}
+          {% if company.pending_verification %}<span class="badge badge-warn">待核验</span>{% endif %}
+          {% if company.assumption_changed %}<span class="badge badge-warn">假设变化</span>{% endif %}
+        </h3>
+        <span>涉及证券
+          {% for p in company.securities %}
+            <a href="/research/companies/{{ p.security_id }}?as_of={{ t }}">{{ p.symbol }}</a>{% if not loop.last %} · {% endif %}
+          {% endfor %}
+        </span>
+      </div>
+      {% for item in company.issues %}
+        <p><strong>{{ item.headline }}</strong> v{{ item.version }} · {{ item.status|cockpit_label }} · {{ item.reason }}
+          {% if 'evidence_unverified' in item.issues %} · 关键证据待核验{% endif %}
+          {% if item.note %}<br>人工反馈 · {{ item.note }}{% endif %}
+        </p>
+      {% endfor %}
+      {% if company.manual_reasons %}<p>待核验事项 · {{ company.manual_reasons|join('、') }}</p>{% endif %}
+      {% for symbol in company.actions.get('revalue', []) %}
+        {% set reasons = health.levels[symbol].reasons %}
+        {% if reasons %}<div class="small muted">{{ symbol }} · {{ reasons|map('cockpit_label')|join(' · ') }}</div>{% endif %}
+      {% endfor %}
+      <div class="research-grid">
+        {% if company.changes %}
+          <div>
+            <strong>与上次冻结复核对比</strong>
+            <ul>
+              {% for c in company.changes %}
+                <li>
+                  {% if c.kind == 'thesis' %}
+                    {{ c.headline }} · {% if c.previous_version %}v{{ c.previous_version }} {{ c.before|cockpit_label }} → {% else %}新增{% endif %}
+                    v{{ c.version }} {{ c.after|cockpit_label }} · {{ c.reason }}
+                  {% elif c.kind == 'manual' %}人工待办已更新{% if c.before != c.after %} · {{ c.before }} → {{ c.after }} 项{% endif %}
+                  {% elif c.kind == 'assumptions' %}{{ c.symbols|join('、') }} · L2 情景假设已修订
+                  {% else %}{{ c.symbols|join('、') }} · {{ c.kind|upper }} {{ states[c.before] }} → {{ states[c.after] }}{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+        {% if company.actions %}
+          <div>
+            <strong>下一步</strong>
+            <ul>
+              {% for key, symbols in company.actions.items() %}
+                <li>{% if symbols|length != company.securities|length %}{{ symbols|join('、') }} · {% endif %}{{ steps[key] }}
+                  {% if key == 'manual' %}<a href="/research/reviews?as_of={{ t }}&amp;queue=manual&amp;status=open">查看人工卡</a>{% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          </div>
+        {% endif %}
+      </div>
+    </article>
+  {% endfor %}
+  {% if health.unidentified %}
+    <div class="research-row">
+      <div><strong>身份待核验</strong> · {{ health.unidentified|join('、') }}</div>
+      <div>核对交易所、代码与股类，再关联公司。这些证券未计入公司统计。</div>
+    </div>
+  {% endif %}
+</div>

@@ -1,0 +1,23 @@
+{% set page = focus.history_page or 1 %}
+<div class="run" id="holding-history">
+  <div class="research-header">
+    <h2>冻结复核 · 共 {{ focus.history_total }} 条</h2>
+    {% if focus.history_page and focus.history_total > 5 %}
+      <nav aria-label="复核历史分页">
+        {% if page > 1 %}<a href="{{ request.url.include_query_params(as_of=request.query_params.get("as_of") or focus.as_of, history_page=page-1) }}#holding-history">上一页</a>{% endif %}
+        第 {{ page }} 页
+        {% if page * 5 < focus.history_total %}<a href="{{ request.url.include_query_params(as_of=request.query_params.get("as_of") or focus.as_of, history_page=page+1) }}#holding-history">下一页</a>{% endif %}
+      </nav>
+    {% endif %}
+  </div>
+  {% for r in focus.history|reverse %}
+    <details>
+      <summary>已保存复核 <time title="{{ r.recorded_at }}">{{ r.recorded_at|local_instant }}</time> · {{ r.data.positions|length }} 行</summary>
+      截止 <time title="{{ r.data.research_cutoff }}">{{ r.data.research_cutoff|local_instant }}</time>
+      {{ r.data.limitations|map('cockpit_label')|join(' · ') }}
+      {% for p in r.data.positions %}
+        <p>{{ p.symbol }} · 数量 {{ p.quantity }}　{{ p.limitations|map('cockpit_label')|join(' · ') }}</p>
+      {% else %}<p>{{ '持仓未知' if r.data.limitations else '已知空仓' }}</p>{% endfor %}
+    </details>
+  {% else %}<a href="{{ request.url.include_query_params(as_of=request.query_params.get("as_of") or focus.as_of, history_page=1) }}#holding-history">返回最新一页</a>{% endfor %}
+</div>

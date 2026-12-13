@@ -1,0 +1,7 @@
+{% set ev=ref if ref.object_type=='evidence' else x.proof.subject_ref %}
+<a href="/research/sources/{{ ev.object_id|urlencode }}/{{ ev.version }}">查看原件</a> · <code>{{ x.original_sha256 or ev.content_hash }}</code>
+{% if ref.object_type=='facts' %}<p>{{ x.currency }} · {{ x.accounting_standard }} · {{ x.revision_basis }} · {{ x.policy }} · 倍率 {{ x.multiplier }}</p>
+{% for k,v in x['values'].items() %}<span>{{ k|cockpit_label }} {{ v }}　</span>{% endfor %}
+{% elif ref.object_type=='market' %}<p>收盘 {{ x.price }} {{ x.currency }} · 覆盖至 {{ x.coverage_until }} · {{ x.calendar_locator }} · {{ x.action_locator }} · {{ x.share_locator }}</p>
+{% for part in shares|default([]) %}{{ part.exchange }} {{ part.code }} · {{ x.class_shares.get(part.security_id,'未知') }} 股　{% endfor %}
+{% if x.fx %}<p>汇率 {{ x.fx.base }} → {{ x.fx.quote }} {{ x.fx.rate }} · {{ x.fx.rate_at }} · {{ x.fx.locator }}</p>{% endif %}{% endif %}

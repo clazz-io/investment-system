@@ -23,7 +23,7 @@ def import_calendar_csv(
     verification_status: str = "unverified",
 ) -> int:
     """Upsert calendar rows from CSV bytes
-    (exchange,trade_date,is_open[,session_open_at,session_close_at])."""
+    (exchange,trade_date,is_open[,session_open_at,session_close_at,closure_kind])."""
     if verification_status not in {"verified", "unverified"}:
         raise validation_failed("verification_status must be verified or unverified")
     if not source.strip():
@@ -36,7 +36,8 @@ def import_calendar_csv(
     required = {"exchange", "trade_date", "is_open"}
     if reader.fieldnames is None or not required.issubset(reader.fieldnames):
         raise validation_failed("calendar CSV missing columns: exchange,trade_date,is_open")
-    parsed: list[tuple[str, str, int, str | None, str | None]] = []
+    parsed = []
+    seen = {}
     for row_no, row in enumerate(reader, start=2):
         exchange = (row.get("exchange") or "").strip()
         raw_date = (row.get("trade_date") or "").strip()
@@ -49,11 +50,29 @@ def import_calendar_csv(
             raise validation_failed(f"calendar row {row_no}: trade_date must be YYYY-MM-DD") from None
         open_at = (row.get("session_open_at") or "").strip() or None
         close_at = (row.get("session_close_at") or "").strip() or None
-        parsed.append((exchange, trade_date, int(raw_open), open_at, close_at))
+        closure = (row.get("closure_kind") or "").strip() or None
+        if closure and (raw_open == "1" or closure not in ("holiday", "special", "weekend")):
+            raise validation_failed(f"calendar row {row_no}: invalid closure_kind")
+        key = exchange, trade_date
+        fields = int(raw_open), open_at, close_at, closure
+        if seen.setdefault(key, fields) != fields:
+            raise validation_failed(f"calendar row {row_no}: conflicting session")
+        parsed.append((*key, *fields))
     if not parsed:
         raise validation_failed("calendar CSV contains no rows")
     with conn:
-        for exchange, trade_date, is_open, open_at, close_at in parsed:
+        from ..market_sessions import record_session
+        from ..research_store import Book
+
+        versioned = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='research_store'").fetchone()
+        book = None
+        for exchange, trade_date, is_open, open_at, close_at, closure in parsed:
+            if versioned:
+                book = book or Book(conn, datetime.now(timezone.utc))
+                record_session(book, exchange, trade_date, source, dict(
+                    is_open=is_open, session_open_at=open_at, session_close_at=close_at,
+                    verification_status=verification_status, closure_kind=closure,
+                ))
             conn.execute(
                 "INSERT INTO exchange_calendar(exchange, trade_date, is_open, session_open_at, "
                 "session_close_at, source, verification_status) VALUES(?, ?, ?, ?, ?, ?, ?) "

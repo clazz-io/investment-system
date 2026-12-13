@@ -58,7 +58,7 @@ A 股与美股使用共同的经济变量，但分开定价机制：A 股额外�
 
 回放与规则评估的 Python 接口为 `replay_state`、`walk_forward_rule` 和 `evaluate_rule_stability`，保存窗口、规则版本、输入哈希、覆盖率、缺失数、误报/漏报和失效区间。样本外稳定性只证明规则在给定样本上的分类/方向稳定性，不证明投资收益；缺少 `known_at` 或样本不足时会阻断评估。
 
-这是决策实验室，不是下单系统或收益预测器。当前版本不支持实时行情、券商 API、自动下单、自动财务/估值抓取。Web 控制台是只读仪表盘，不含写操作与实时行情。
+这是决策实验室，不是下单系统或收益预测器。当前版本不支持实时行情、券商 API、自动下单、自动财务/估值抓取。Web 控制台默认只读。研究写入须单独开启本机工作台。
 
 ## 运行环境
 
@@ -558,6 +558,30 @@ ledger web --read-only --db "$L" --research-db "$R" --host 127.0.0.1 --port 8791
 3. 「今日」及账户链接可见三条持仓。两条关联研究，一条身份未知，账户未核实且含港股，净值与权重未知。展开已保存复核。比较 `context.json` 和 `frozen.json` 的 context_hash，导出时间可不同。导出使用新路径和 0600 权限，包含私人上下文，不写入交易或决策。
 4. 从 `summary.json` 复制 before 到公司页历史截止。此时有两笔 L1、两笔 L2，主逻辑为 supported。回到最新，打开「复核」查看手工反例，主逻辑为 challenged，两笔 L2 待复核。先前的复核保存于 before 之后，查看当时的页面不会提前显示这份复核。重申逻辑、重新估值的路径另见 `test_explicit_correction_rebase_and_new_valuation`。
 
+## R1.1 本机研究工作台
+
+完成上方合成演练后停止只读进程，沿用同一终端的两个库路径。也可以直接执行以下命令生成一组新的合成数据。
+
+```sh
+python -m pip install -e '.[web,dev]'
+D="$(mktemp -d)/cockpit"
+python scripts/cockpit_demo.py --out "$D"
+ledger web --db "$D/account.sqlite3" --research-db "$D/research.sqlite3" --research-write --host 127.0.0.1 --port 8791
+```
+
+在[本机登录页](http://127.0.0.1:8791/login)使用账本目录中的 `research-writer-web-token`。令牌和签名密钥各自独立于普通控制台。禁止把本机工作台代理到公网。`--research-write` 要求已经初始化的库，不能与 `--read-only`、`--allow-remote`、`--demo-db` 或 `--disable-cockpit` 同用。停止服务并去掉写入参数即可关闭工作台。
+
+1. 在「今日」选择账户，先读公司级反例，再看逐只证券的身份、财务、L1、L2、重估和安全边际。人工卡清零后仍可能有未完成的重估。切换历史截止可核对当时可见的版本。
+2. 打开「公司详情」，比较显式主逻辑与最新判断、合并财务及同一证券同层级的两次估值。按原文定位核实变化。最新有效性与保存时的数值分列。
+3. 打开[研究工作台](http://127.0.0.1:8791/research/workbench)，选择证券。登记原件后单独核验，再录入和核验年度合并事实或收盘证据。行情按市场分别登记。新身份、外部日历和复杂滚动报表仍沿用 CLI。
+4. 新建或修订假设。年度合并指标支持毛利率、经营现金减资本开支、FCFE。阈值与预期区间独立，区间上下限须成对填写，含边界。比率填小数，金额按元填写。证据变化可发起复核，确认支持或反例会追加逻辑判断。
+5. 选择已核验报告期，可单独预览和保存 L1。从旧估值带入参数重做 L2 时，核对主逻辑、三情景、形成时间、终值、权益桥以及审核说明。变更审核意见单独提交。每项操作先预览再确认，确认失败时刷新输入并重新预览。
+6. 在「保存持仓复核」选定账户，核实缺失行再保存。导出仍使用 `ledger research context-export`。研究写入不改变交易、决策、风险上限或港股执行资格。
+
+本机会话 `GET /api/v1/research/today` 接收 `account`、`as_of`、`queue`、`status` 和从 1 开始的 `history_page`。历史每页 5 条，`history_total` 为当前账本、账户及截止下的记录总数。完整版本查询仍用 `GET /api/v1/research/cockpit`。
+
+工作台仅接受登录会话中的表单，上传原件上限 32 MiB。预览票据限原会话，15 分钟内有效。进程最多缓存 32 份、合计约 64 MiB 的候选输入，超限淘汰最早项。重启进程或票据过期后须重新预览。保存重试用同一票据返回原回执。详见 [R1.1 自验记录](acceptance/R1.1.md)。
+
 ## R1 研究操作
 
 脚本按真实命令解析器依次运行，目录下带序号的 JSON 为本次请求样本，包含库内生成的 ID、版本及截止。换库必须重新取得对应引用。示例中的自动确认只用于合成演练。一般操作先人工读预览，再以同一输入确认。新命令均在 `ledger research` 下。
@@ -578,17 +602,33 @@ ledger research verify --db "$R" --input "$DECISION"
 |核验|verify 指定 kind（evidence / facts / market）、id、version、outcome 和 reason。verified、rejected、revoked、conflict 都新增决定，修订版本必须重审。|
 |主体|从 opportunity-list 取 security_id，用 company-profile 读临时映射。identity-review 提交主体、行业、业务、理由、已核验证据及每个映射的 ID、有效期、股类和经济权利。跨池复用同一证券，跨市场合并需要人工证据。|
 |事实|facts-import 指定主体、期间、合并范围、会计准则、重述口径、利息分类、币种、单位倍率、定位和证据。已核验 issuer_baseline 直接复用 current，补充字段使用独立证据。金额和比率传纯十进制字符串，股数按股。用 `financial-snapshot --db DB --company ID --period-end YYYY-MM-DD --period-type annual` 检视冲突。ttm 仅覆盖四个连续可比单季之和与加权股数。|
-|行情|market-import 保存核验所需的交易日历版本、收盘、停复牌、公司行动、股数和 FX 证据定位。会话 full 对应 A 股 15 点、港股 16 点起十分钟，港股 half 对应中午。跨日需列 intervening closed_dates，已有已核验日历必须匹配。收盘、股类及汇率方向须人工查证。|
+|行情|market-import 保存核验所需的交易日历版本、收盘、停复牌、公司行动、股数和 FX 证据定位。会话 full 对应 A 股 15 点、港股 16 点起十分钟，港股 half 对应中午。跨日逐日检查同交易所日历，closed_dates 仅作一致性检查。收盘、股类及汇率方向须人工查证。|
 |指标|valuation-run 指定 analysis_level、security_id、as_of、valuation_at、period_type、period_end、review_note。L1 可在逻辑形成前独立保存，输出可用的证券基本 PE、集团混合 PE、毛利率、经营现金减资本开支、FCFE。缺值附原因。股数与股类不齐不推算集团市值。|
 |逻辑|thesis-import 指定主体、期限、驱动、风险、可证伪假设及各自证据立场、形成时点、复核日、判断和理由。修改须提供 thesis_id、base_version，重启已证伪或关闭逻辑须说明 reopen_reason。用 `thesis --db DB --id ID` 取得 ref。量化假设可选毛利率、经营现金减资本开支或 FCFE 的年度合并口径，阈值、单位、币种、比较基准及连续次数只供人工复核，参见 test_hypothesis_contract_and_version。|
 |情景|L2 另要求显式 primary_thesis_ref 和 assumptions。首版限定 ordinary_nonfinancial、同权普通股、无潜在稀释。手工预测自计量日起三个滚动年度的名义税后经营 FCFF，与同币种、税后、有效年 WACC 匹配。权益桥四项分别列示非经营资产、债务、少数及其他优先权，使用人工批准的 book_proxy 或 estimated_economic，附事实、计量日、依据、敏感性和与账面差异。见演练中 17-valuation-run.json。|
-|复核|valuation-review 提交 run_id、note 及 reviewed / rejected / withdrawn。改审核意见不会修复失效输入，需要更新证据、逻辑和假设并生成新 run。新市场证据或超过七天的市场上下文标为待复核，七天为 R1 研究提示策略。|
+|复核|valuation-review 提交 run_id、note 及 reviewed / rejected / withdrawn。改审核意见不会修复失效输入，需要更新证据、逻辑和假设并生成新 run。七天是行情年龄上限，下一次已知收盘、证据失效或同刻冲突可提前触发待复核。|
 |持仓|用 `holding-review --db LEDGER --research-db RESEARCH --account ID --as-of INSTANT` 预览，另加 --confirm 与 --key 确认。可用 --primary FILE 逐证券指定主逻辑 ref。省略 --research-db 表示同库。带 --input 的旧独立试算不可确认。context-export 用保存后的 review ID。|
 |人工反馈|新原件核验后，用 review-open 提交 thesis_id、evidence_id、locator、reason。feedback 提交 item_id、item_version、note 和 outcome。confirmed_support、confirmed_challenge、correction 同时提交 revision，须包含该证据。修正前序判断带 previous_decision，基准变化须显式 rebase_ref、rebase_reason。irrelevant、insufficient_evidence、needs_followup 不自动改写逻辑。|
 
 读查询可用 `--as-of`。正式估值与持仓复核使用固定的带偏移量时间戳，避免今天的动态截止在确认时变化。过去时点补做分析时估值设置 historical=true，持仓复核加 --historical。禁止回填 recorded_at。同一键重试保留原参数及确认摘要，冲突时重读、核对并使用新键。原 opportunities 为未绑定试算。手工导入不触发采集，不解析或执行原文中的指令。
 
 本机带会话的 GET 接口包括 `/api/v1/research/cockpit`、`/api/v1/research/company-profiles/{security_id}`、`/api/v1/research/portfolio-review?account=ACCOUNT_REF` 和 `/api/v1/research/reviews`。Web 使用不透明账户引用，CLI 使用本地账户 ID。资料和结果仅供研究，港股研究资格不改变执行权限。
+
+### 交易日历和逐项估值
+
+在保存行情的同一研究库运行 `ledger import-calendar --db DB --file calendar.csv --source SOURCE --verification-status verified`。只有人工核对后才标记 verified。CSV 必填 `exchange,trade_date,is_open`，开市行提供 `session_close_at`，可附 `session_open_at`。时间可填交易所本地时间或带偏移的时间。休市行不填时段，可用 `closure_kind` 区分 holiday、special、weekend。未分类休市保留 closed。更正使用原来源，多个来源冲突时先核对各自原件。
+
+报价日绑定收盘定位和已有日历。覆盖期最多跨十个自然日。无相反记录的普通周末可跨越，其他日子须有核验记录。到下一次收盘的瞬间，前收盘价失效。半日市按实际收盘时刻判断。下一工作日没有可用日历时，从本地最早可能收盘时刻起标记报价待核对，香港为 12 点，内地为 15 点。已核验休市及正常交易时段优先。后续同公司股数证据须同时核对估值计量时点与当前截止，不能用更新的收盘记录掩盖原日冲突。请求不能提交 `calendar_evidence` 或 `calendar_hash`。导入、人工核验和估值确认均校验，日历变化后请刷新预览。
+
+`valuation-run` 预览、`valuation-list` 及本机会话 `GET /api/v1/research/valuations` 的 `metric_status` 按指标或情景字段（如 `cases.base.margin`）返回 `value`、`usable`、`limitations`、`fields` 和 `dependencies`。通过版本引用查核验、原始证据与定位。候选快照先绑定摘要，确认后才有持久化引用。详见[逐项输入矩阵](acceptance/R0-R1-Remediation-Report.md#指标依赖矩阵)。
+
+`data.result` 保留保存时数值。整份 `usable=false` 表示已有数值受影响或审核受限。个别原始缺口看该指标的状态。机会列表仅可使用仍有效的证券 PE，持仓复核保守排除整份待复核结果。公司逻辑的原判断与 `evidence_status`、`evidence_issues`、`needs_review` 分列。正式确认可使用本地 CLI 或显式开启的本机研究工作台。研究 GET 接口始终只读。
+
+### 复核统计
+
+本机 `GET /api/v1/research/review-queue` 接受带时区的 `as_of`、`queue=all|manual|event` 及 `status=all|open|pending|needs_followup|completed|closed|due|overdue`。返回筛选后的 `manual`、`events` 和分组 `counts`。`GET /api/v1/research/cockpit` 中的 `review_counts` 使用同一口径。兼容字段 `pending` 继续列出人工未结项，`GET /api/v1/research/reviews` 继续返回人工列表。
+
+按每张卡的截止版本统计。未结项 open 等于待处理 pending 加继续跟踪 needs_followup。到期 due 与逾期 overdue 是未结项的子集，按所引逻辑复核日在上海时间判断。无期限的事件不推断日期。同一资料可触发人工卡和事件卡，各有独立决定，各计一次。
 
 ### 复核已归档的合并财报
 

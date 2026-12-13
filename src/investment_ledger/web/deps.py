@@ -39,6 +39,10 @@ async def require_session(request: Request, sessions: SessionManager) -> str:
     csrf = request.cookies.get(CSRF_COOKIE, "")
     if request.method != "GET":
         csrf = request.headers.get("X-CSRF-Token")
+        if (not csrf and cookie and request.url.path == "/research/workbench/preview"
+                and request.headers.get("content-type", "").startswith("multipart/form-data;")):
+            tokens = (await request.form(max_files=1, max_fields=32)).getlist("csrf")
+            csrf = tokens[0] if len(tokens) == 1 else None
         if (
             not csrf
             and request.headers.get("content-type", "").split(";")[0] == "application/x-www-form-urlencoded"

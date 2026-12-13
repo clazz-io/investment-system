@@ -116,6 +116,9 @@ class Atomic(AppFixture):
 class Workflow(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from tests.cockpit_clock import after_close
+
+        after_close(cls)
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name) / "demo"
@@ -199,10 +202,13 @@ class Workflow(unittest.TestCase):
         v = command(self.c, "valuation-run", p)
         self.assertEqual(before, self.c.total_changes)
         self.assertTrue(all("object_id" not in s for s in v["candidate_snapshots"].values()))
-        counts = lambda: [
-            self.c.execute("SELECT count(*) FROM " + t).fetchone()[0]
-            for t in ("research_versions", "research_links", "research_receipts", "audit_log")
-        ]
+
+        def counts():
+            return [
+                self.c.execute("SELECT count(*) FROM " + t).fetchone()[0]
+                for t in ("research_versions", "research_links", "research_receipts", "audit_log")
+            ]
+
         initial = counts()
         with patch.object(audit, "record", side_effect=RuntimeError):
             with self.assertRaises(RuntimeError):
