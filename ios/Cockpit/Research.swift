@@ -142,7 +142,10 @@ struct CompanyDetail: View {
                     Choices(
                         titles: company.rows.map { $0.shareLabel + " · " + $0.symbol }, selection: $selected)
                 }
-                ValuationView(row: row).id(row.securityId ?? row.symbol)
+                // Keep one stable child in the lazy scroll view when historical rows change height.
+                VStack(alignment: .leading, spacing: 16) {
+                    ValuationView(row: row)
+                }.id(row.securityId ?? row.symbol)
             default:
                 EvidenceView(company: company, selected: row)
             }
@@ -341,7 +344,18 @@ struct ValuationView: View {
                 }
             }
             if row.needsNewValue || row.marginOnly {
-                DisclosureGroup(row.marginOnly ? "查看旧安全边际" : "查看旧估值", isExpanded: $showOld) {
+                Button {
+                    showOld.toggle()
+                } label: {
+                    HStack {
+                        Text(row.marginOnly ? "查看旧安全边际" : "查看旧估值")
+                        Spacer()
+                        Image(systemName: showOld ? "chevron.up" : "chevron.down")
+                            .font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                    }.frame(minHeight: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityIdentifier("valuation.old")
+                    .accessibilityValue(showOld ? "已展开" : "已收起")
+                if showOld {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("以下是当时保存的数值，仅供回看。").font(.footnote)
                         ForEach(row.scenarios.indices, id: \.self) { i in
@@ -362,7 +376,7 @@ struct ValuationView: View {
                             }
                         }
                     }.readingSecondary().padding(.vertical, 8)
-                }.frame(minHeight: 44).accessibilityIdentifier("valuation.old")
+                }
             }
             Anchor(context: row.scenarioContext, at: row.l2At)
             DisclosureGroup("估值依据与版本") {

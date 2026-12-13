@@ -78,7 +78,14 @@ final class ReviewFlow: XCTestCase {
                 .firstMatch.waitForExistence(timeout: 4))
         capture("05-H")
         touch("valuation.old")
+        XCTAssertEqual(element("valuation.old").value as? String, "已展开")
         app.swipeUp()
+        for value in ["11 HKD", "0%"] {
+            XCTAssertTrue(
+                app.descendants(matching: .any).matching(
+                    NSPredicate(format: "label CONTAINS %@", value)
+                ).firstMatch.waitForExistence(timeout: 5))
+        }
         capture("06-Historical")
         app.swipeDown()
         if !element("依据").isHittable { app.swipeDown() }

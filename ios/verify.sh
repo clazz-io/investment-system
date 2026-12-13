@@ -6,6 +6,22 @@ umask 077
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 plutil -lint ios/Cockpit.xcodeproj/project.pbxproj
+device=""
+if [[ "${RUN_IPHONE_SIMULATOR:-0}" == 1 ]] && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
+    # Only opt in on a disposable runner. Do not select a developer's own simulator.
+    device="$(xcrun simctl list devices available -j | python -c '
+import json, sys
+groups = json.load(sys.stdin)["devices"]
+phones = [d for key, devices in groups.items() if ".iOS-" in key
+          for d in devices if d["name"].startswith("iPhone") and d["state"] == "Shutdown"]
+print(phones[-1]["udid"] if phones else "")
+')"
+    # Overlap the cold boot with compilation. Still wait for bootstatus before installing the app.
+    if [[ -n "$device" ]]; then
+        xcrun simctl boot "$device"
+        trap 'xcrun simctl shutdown "$device" >/dev/null 2>&1 || true; rm -rf "$tmp"' EXIT
+    fi
+fi
 if ! xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
     swiftc -frontend -parse -target arm64-apple-ios17.0-simulator ios/Cockpit/*.swift ios/Tests/ReviewFlow.swift
 fi
@@ -39,16 +55,8 @@ if xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
     cmp ios/Cockpit/Resources/June.json "$simulator_app/June.json"
     echo "iOS Simulator build and bundled synthetic sample verified"
     if [[ "${RUN_IPHONE_SIMULATOR:-0}" == 1 ]]; then
-        # Only opt in on a disposable runner. Do not select a developer's own simulator.
-        device="$(xcrun simctl list devices available -j | python -c '
-import json, sys
-groups = json.load(sys.stdin)["devices"]
-phones = [d for key, devices in groups.items() if ".iOS-" in key
-          for d in devices if d["name"].startswith("iPhone") and d["state"] == "Shutdown"]
-print(phones[-1]["udid"] if phones else "")
-')"
         if [[ -n "$device" ]]; then
-            xcrun simctl bootstatus "$device" -b
+            xcrun simctl bootstatus "$device"
             xcrun simctl install "$device" "$simulator_app"
             launched="$(xcrun simctl launch "$device" io.clazz.InvestmentCockpit)"
             sleep 5
@@ -62,16 +70,13 @@ print(phones[-1]["udid"] if phones else "")
                 recorder=$!
                 status=0
                 xcodebuild test -project ios/Cockpit.xcodeproj -scheme Cockpit \
-                    -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$tmp/ui-build" \
+                    -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$tmp/derived" \
                     -parallel-testing-enabled NO -resultBundlePath "$tmp/reading.xcresult" \
                     -only-testing:CockpitUITests/ReviewFlow/testReadAndResume || status=$?
                 kill -INT "$recorder" 2>/dev/null || true
                 wait "$recorder" || true
                 xcrun xcresulttool export attachments --path "$tmp/reading.xcresult" --output-path "$out/stills"
-                xcrun simctl shutdown "$device"
                 if [[ $status -ne 0 ]]; then exit "$status"; fi
-            else
-                xcrun simctl shutdown "$device"
             fi
         else
             echo "No iPhone runtime on this runner"
