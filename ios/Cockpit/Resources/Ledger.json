@@ -1,0 +1,452 @@
+{
+  "contract": "wealthos.ledger.v1",
+  "space": {
+    "id": "8ce08102-76e6-5333-891e-d54cf746533c",
+    "name": "示例账本",
+    "kind": "PERSONAL"
+  },
+  "report": {
+    "from": "2026-01-01",
+    "to": "2026-01-31",
+    "version": "22",
+    "metrics": [
+      {
+        "metric": "net_worth",
+        "amountFen": "1686000",
+        "gaps": []
+      },
+      {
+        "metric": "liquid_assets",
+        "amountFen": "1486000",
+        "gaps": []
+      },
+      {
+        "metric": "consumption",
+        "amountFen": "154000",
+        "gaps": []
+      },
+      {
+        "metric": "credit_consumption",
+        "amountFen": "80000",
+        "gaps": []
+      },
+      {
+        "metric": "income",
+        "amountFen": "800000",
+        "gaps": []
+      },
+      {
+        "metric": "financial_fees",
+        "amountFen": "10000",
+        "gaps": []
+      },
+      {
+        "metric": "liquid_change_excluding_opening",
+        "amountFen": "436000",
+        "gaps": []
+      },
+      {
+        "metric": "investment_assets",
+        "amountFen": "200000",
+        "gaps": []
+      },
+      {
+        "metric": "liabilities",
+        "amountFen": "0",
+        "gaps": []
+      },
+      {
+        "metric": "surplus",
+        "amountFen": "636000",
+        "gaps": []
+      }
+    ],
+    "accounts": [
+      {
+        "id": "bank",
+        "name": "银行存款",
+        "accountClass": "ASSET",
+        "group": "LIQUID",
+        "signedFen": "1364000",
+        "openingKnown": true
+      },
+      {
+        "id": "brokerage",
+        "name": "证券资金",
+        "accountClass": "ASSET",
+        "group": "INVESTMENT",
+        "signedFen": "200000",
+        "openingKnown": true
+      },
+      {
+        "id": "card",
+        "name": "信用卡",
+        "accountClass": "LIABILITY",
+        "group": "CREDIT_CARD",
+        "signedFen": "0",
+        "openingKnown": true
+      },
+      {
+        "id": "dining",
+        "name": "餐饮",
+        "accountClass": "EXPENSE",
+        "group": "CONSUMPTION",
+        "signedFen": "8000",
+        "openingKnown": true
+      },
+      {
+        "id": "groceries",
+        "name": "日常采买",
+        "accountClass": "EXPENSE",
+        "group": "CONSUMPTION",
+        "signedFen": "140000",
+        "openingKnown": true
+      },
+      {
+        "id": "interest",
+        "name": "融资利息",
+        "accountClass": "EXPENSE",
+        "group": "FINANCE_FEE",
+        "signedFen": "10000",
+        "openingKnown": true
+      },
+      {
+        "id": "opening",
+        "name": "期初权益",
+        "accountClass": "EQUITY",
+        "group": "CAPITAL",
+        "signedFen": "-1050000",
+        "openingKnown": true
+      },
+      {
+        "id": "salary",
+        "name": "工资收入",
+        "accountClass": "INCOME",
+        "group": "REVENUE",
+        "signedFen": "-800000",
+        "openingKnown": true
+      },
+      {
+        "id": "travel",
+        "name": "交通",
+        "accountClass": "EXPENSE",
+        "group": "CONSUMPTION",
+        "signedFen": "6000",
+        "openingKnown": true
+      },
+      {
+        "id": "wallet",
+        "name": "钱包余额",
+        "accountClass": "ASSET",
+        "group": "LIQUID",
+        "signedFen": "122000",
+        "openingKnown": true
+      }
+    ]
+  },
+  "events": [
+    {
+      "id": "28aaf4d3-82ba-5112-b79e-dba8fe1b121d",
+      "sourceRef": "synthetic/wallet-groceries",
+      "bookedOn": "2026-01-12",
+      "label": "钱包采买",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "groceries",
+          "amountFen": "20000"
+        },
+        {
+          "accountId": "wallet",
+          "amountFen": "-20000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "-20000",
+        "liquid_assets": "-20000",
+        "consumption": "20000",
+        "liquid_change_excluding_opening": "-20000",
+        "surplus": "-20000"
+      }
+    },
+    {
+      "id": "43fffa3a-fb60-59f2-abee-c6b16924961d",
+      "sourceRef": "synthetic/bank-groceries",
+      "bookedOn": "2026-01-11",
+      "label": "银行采买",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "groceries",
+          "amountFen": "40000"
+        },
+        {
+          "accountId": "bank",
+          "amountFen": "-40000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "-40000",
+        "liquid_assets": "-40000",
+        "consumption": "40000",
+        "liquid_change_excluding_opening": "-40000",
+        "surplus": "-40000"
+      }
+    },
+    {
+      "id": "a265603f-6031-59e1-bc43-14c6abd80bc6",
+      "sourceRef": "synthetic/train-trip",
+      "bookedOn": "2026-01-10",
+      "label": "交通出行",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "travel",
+          "amountFen": "6000"
+        },
+        {
+          "accountId": "bank",
+          "amountFen": "-6000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "-6000",
+        "liquid_assets": "-6000",
+        "consumption": "6000",
+        "liquid_change_excluding_opening": "-6000",
+        "surplus": "-6000"
+      }
+    },
+    {
+      "id": "35436f9f-4683-546a-a8c7-ccee436fb0a1",
+      "sourceRef": "synthetic/wallet-meal",
+      "bookedOn": "2026-01-09",
+      "label": "钱包餐饮",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "dining",
+          "amountFen": "8000"
+        },
+        {
+          "accountId": "wallet",
+          "amountFen": "-8000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "-8000",
+        "liquid_assets": "-8000",
+        "consumption": "8000",
+        "liquid_change_excluding_opening": "-8000",
+        "surplus": "-8000"
+      }
+    },
+    {
+      "id": "22314c96-cc4d-5d24-b5e0-1da51e33127c",
+      "sourceRef": "synthetic/interest-paid",
+      "bookedOn": "2026-01-08",
+      "label": "融资利息",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "interest",
+          "amountFen": "10000"
+        },
+        {
+          "accountId": "bank",
+          "amountFen": "-10000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "-10000",
+        "liquid_assets": "-10000",
+        "financial_fees": "10000",
+        "liquid_change_excluding_opening": "-10000",
+        "surplus": "-10000"
+      }
+    },
+    {
+      "id": "01aa334d-a7f1-5e16-899c-9f62ccd824e5",
+      "sourceRef": "synthetic/brokerage-funding",
+      "bookedOn": "2026-01-07",
+      "label": "转入证券账户",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "brokerage",
+          "amountFen": "200000"
+        },
+        {
+          "accountId": "bank",
+          "amountFen": "-200000"
+        }
+      ],
+      "metrics": {
+        "liquid_assets": "-200000",
+        "liquid_change_excluding_opening": "-200000",
+        "investment_assets": "200000"
+      }
+    },
+    {
+      "id": "3290de04-3304-518e-aa47-ad545572aff7",
+      "sourceRef": "synthetic/wallet-transfer",
+      "bookedOn": "2026-01-06",
+      "label": "银行转入钱包",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "wallet",
+          "amountFen": "100000"
+        },
+        {
+          "accountId": "bank",
+          "amountFen": "-100000"
+        }
+      ],
+      "metrics": {}
+    },
+    {
+      "id": "9da59e90-ee1c-5b27-931e-e5342c7cbfc5",
+      "sourceRef": "synthetic/card-repayment",
+      "bookedOn": "2026-01-05",
+      "label": "信用卡还款",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "card",
+          "amountFen": "80000"
+        },
+        {
+          "accountId": "bank",
+          "amountFen": "-80000"
+        }
+      ],
+      "metrics": {
+        "liquid_assets": "-80000",
+        "liquid_change_excluding_opening": "-80000",
+        "liabilities": "-80000"
+      }
+    },
+    {
+      "id": "164e1982-4e8a-511a-846f-724040b1a5db",
+      "sourceRef": "synthetic/card-refund",
+      "bookedOn": "2026-01-04",
+      "label": "信用卡退款",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "card",
+          "amountFen": "20000"
+        },
+        {
+          "accountId": "groceries",
+          "amountFen": "-20000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "20000",
+        "consumption": "-20000",
+        "credit_consumption": "-20000",
+        "liabilities": "-20000",
+        "surplus": "20000"
+      }
+    },
+    {
+      "id": "4a13e232-be1d-5337-9f5d-b96c9d93787a",
+      "sourceRef": "synthetic/card-purchase",
+      "bookedOn": "2026-01-03",
+      "label": "信用卡消费",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "groceries",
+          "amountFen": "100000"
+        },
+        {
+          "accountId": "card",
+          "amountFen": "-100000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "-100000",
+        "consumption": "100000",
+        "credit_consumption": "100000",
+        "liabilities": "100000",
+        "surplus": "-100000"
+      }
+    },
+    {
+      "id": "6820fc87-720e-5f26-ae93-4e9337795a9d",
+      "sourceRef": "synthetic/salary",
+      "bookedOn": "2026-01-02",
+      "label": "工资到账",
+      "kind": "JOURNAL",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "bank",
+          "amountFen": "800000"
+        },
+        {
+          "accountId": "salary",
+          "amountFen": "-800000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "800000",
+        "liquid_assets": "800000",
+        "income": "800000",
+        "liquid_change_excluding_opening": "800000",
+        "surplus": "800000"
+      }
+    },
+    {
+      "id": "17334737-99dd-509c-b5c9-688e8100a596",
+      "sourceRef": "synthetic/opening-balance",
+      "bookedOn": "2026-01-01",
+      "label": "期初余额",
+      "kind": "OPENING",
+      "reversesId": null,
+      "reversedBy": null,
+      "postings": [
+        {
+          "accountId": "bank",
+          "amountFen": "1000000"
+        },
+        {
+          "accountId": "wallet",
+          "amountFen": "50000"
+        },
+        {
+          "accountId": "opening",
+          "amountFen": "-1050000"
+        }
+      ],
+      "metrics": {
+        "net_worth": "1050000",
+        "liquid_assets": "1050000"
+      }
+    }
+  ]
+}

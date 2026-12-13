@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		0370FCDA5880DA73A762C94C /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A01DA3CEF53A5153B73CCF15 /* Foundation.framework */; };
 		12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D8C37D630713AFA363CE9FE /* Finance.swift */; };
+		15FDFF6BB7214A27A1CD43F3 /* LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */; };
+		13813EA1F2AD4E37B445E2F4 /* WealthLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 508098B79B7C40839EB1BD9E /* WealthLedger.swift */; };
 		41E8EB7A64E2C257A4360663 /* Research.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED785FF8F7522AFF8070709 /* Research.swift */; };
 		442B319EAD23169DD2578CAF /* CockpitApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23AA2602D512DA535D9DA53 /* CockpitApp.swift */; };
 		71776EDCEC4298A350995E7A /* Today.swift in Sources */ = {isa = PBXBuildFile; fileRef = 83234AF15B8B697CE1437DFA /* Today.swift */; };
@@ -21,6 +23,7 @@
 		B90D0B907B2436E61B30F8C6 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 171E2F902AEBD0721369ECF8 /* Assets.xcassets */; };
 		D58166534BDE93C1F32F5C18 /* Notebook.swift in Sources */ = {isa = PBXBuildFile; fileRef = 039D2224380150B8946846A3 /* Notebook.swift */; };
 		D71FA57C1EE22712EDF49003 /* June.json in Resources */ = {isa = PBXBuildFile; fileRef = 36C3B6A8B68506037C7F71AD /* June.json */; };
+		09B31A6A50E8482B8D900807 /* Ledger.json in Resources */ = {isa = PBXBuildFile; fileRef = 24510353B0B14607A6F2F443 /* Ledger.json */; };
 		E1D9FECF4E1566180C180C7F /* Sample.json in Resources */ = {isa = PBXBuildFile; fileRef = 91342A16F3C18894287E2FB8 /* Sample.json */; };
 		EB7BD3EB18D2A1EE8901DEBB /* WealthViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */; };
 		FF5A4516D7CEB20D60A2E590 /* Display.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA581CD024851EA8CDFB0031 /* Display.swift */; };
@@ -39,10 +42,13 @@
 /* Begin PBXFileReference section */
 		039D2224380150B8946846A3 /* Notebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
 		0D8C37D630713AFA363CE9FE /* Finance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Finance.swift; sourceTree = "<group>"; };
+		0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LedgerViews.swift; sourceTree = "<group>"; };
+		508098B79B7C40839EB1BD9E /* WealthLedger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WealthLedger.swift; sourceTree = "<group>"; };
 		131DEF0992325DF8440B392F /* Cockpit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Cockpit.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		171E2F902AEBD0721369ECF8 /* Assets.xcassets */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		2ED785FF8F7522AFF8070709 /* Research.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Research.swift; sourceTree = "<group>"; };
 		36C3B6A8B68506037C7F71AD /* June.json */ = {isa = PBXFileReference; includeInIndex = 1; path = June.json; sourceTree = "<group>"; };
+		24510353B0B14607A6F2F443 /* Ledger.json */ = {isa = PBXFileReference; includeInIndex = 1; path = Ledger.json; sourceTree = "<group>"; };
 		49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WealthViews.swift; sourceTree = "<group>"; };
 		66A5FDBA6A165E67955F5F66 /* CockpitUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CockpitUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		6907780FDE5675DBCB144706 /* Reading.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Reading.swift; sourceTree = "<group>"; };
@@ -120,6 +126,7 @@
 				91342A16F3C18894287E2FB8 /* Sample.json */,
 				171E2F902AEBD0721369ECF8 /* Assets.xcassets */,
 				36C3B6A8B68506037C7F71AD /* June.json */,
+				24510353B0B14607A6F2F443 /* Ledger.json */,
 			);
 			name = Resources;
 			path = Resources;
@@ -148,6 +155,8 @@
 				039D2224380150B8946846A3 /* Notebook.swift */,
 				6907780FDE5675DBCB144706 /* Reading.swift */,
 				0D8C37D630713AFA363CE9FE /* Finance.swift */,
+				0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */,
+				508098B79B7C40839EB1BD9E /* WealthLedger.swift */,
 				49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */,
 			);
 			name = Cockpit;
@@ -238,6 +247,7 @@
 				E1D9FECF4E1566180C180C7F /* Sample.json in Resources */,
 				B90D0B907B2436E61B30F8C6 /* Assets.xcassets in Resources */,
 				D71FA57C1EE22712EDF49003 /* June.json in Resources */,
+				09B31A6A50E8482B8D900807 /* Ledger.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -258,6 +268,8 @@
 				D58166534BDE93C1F32F5C18 /* Notebook.swift in Sources */,
 				AFBA93C33E4CCEF560C9AC5F /* Reading.swift in Sources */,
 				12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */,
+				15FDFF6BB7214A27A1CD43F3 /* LedgerViews.swift in Sources */,
+				13813EA1F2AD4E37B445E2F4 /* WealthLedger.swift in Sources */,
 				EB7BD3EB18D2A1EE8901DEBB /* WealthViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -303,10 +315,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "个人财务";
+				INFOPLIST_KEY_CFBundleDisplayName = WealthOS;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -460,10 +472,10 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = "个人财务";
+				INFOPLIST_KEY_CFBundleDisplayName = WealthOS;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

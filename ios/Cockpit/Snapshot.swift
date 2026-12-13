@@ -76,7 +76,7 @@ struct Snapshot: Decodable {
             case .tooLarge: "文件超过 8 MiB，请从桌面重新导出。"
             case .version: "版本不兼容。请更新 App，或从电脑导出 v1 或 v2 文件。"
             case .invalid: "文件不完整或金额对不上。请重新导出财务或投资资料。"
-            case .selection: "一次最多选一份财务月报和一份投资资料。"
+            case .selection: "账本和月报只能选一份，可同时选择一份投资资料。"
             }
         }
     }

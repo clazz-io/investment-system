@@ -234,6 +234,59 @@ struct ReaderTests {
         try restored.install(june, mode: .retained)
         try restored.restore()
         precondition(restored.current == nil && restored.desk?.finance?.net == f.net)
+        let ledgerURL = sample.deletingLastPathComponent().appendingPathComponent("Ledger.json")
+        let ledgerData = try Data(contentsOf: ledgerURL)
+        let ledger = try WealthLedger.decode(ledgerData)
+        precondition(ledger.events.count == 12 && ledger.events.flatMap(\.postings).count == 25)
+        precondition(ledger.amount(.net) == 1686000 && ledger.amount(.surplus) == 636000)
+        precondition(ledger.amount(.cash) == 1486000 && ledger.amount(.cashFlow) == 436000)
+        precondition(ledger.amount(.consumption) == 154000 && ledger.amount(.card) == 80000)
+        precondition(ledger.events.compactMap { $0.metrics["credit_consumption"]?.value }
+            == [-20000, 100000])
+        precondition(ledger.account("bank")?.balance == 1364000)
+        precondition(Fen.display(-1, hidden: false) == "−¥0.01")
+        precondition(Fen.display(Decimal(string: "900719925474099301")!, hidden: false)
+            == "¥9,007,199,254,740,993.01")
+        let raw = String(decoding: ledgerData, as: UTF8.self)
+        func replace(_ a: String, _ b: String) -> Data {
+            precondition(raw.contains(a))
+            return Data(raw.replacingOccurrences(of: a, with: b).utf8)
+        }
+        let originalDesk = try Data(contentsOf: store.url)
+        for bad in [
+            [ledgerData, june], [ledgerData, ledgerData],
+            [replace("1686000", "1685999")], [replace("1364000", "1364001")],
+            [replace(#""credit_consumption": "-20000""#, #""credit_consumption": "-20001""#)],
+            [replace(#""amountFen": "1000000""#, #""amountFen": "1000001""#)],
+            [replace("2026-01-31", "2026-02-30")], [replace("2026-01-01", "2026-01-08")],
+            [replace(#""80000""#, "80000")], [replace("1686000", "NaN")],
+            [replace("1686000", "1.686e6")], [replace("1686000", "01686000")],
+            [replace(#""accountId": "card""#, #""accountId": "absent""#)],
+        ] {
+            do {
+                try restored.install(bad, mode: .retained)
+                preconditionFailure("Invalid ledger accepted")
+            } catch is Snapshot.ImportError {}
+            let after = try Data(contentsOf: store.url)
+            precondition(after == originalDesk && restored.desk?.finance?.net == f.net)
+        }
+        let gap = replace("""
+                "amountFen": "1686000",
+                "gaps": []
+        """, """
+                "amountFen": null,
+                "gaps": ["待核对账户"]
+        """)
+        try restored.install(gap, mode: .temporary)
+        precondition(restored.desk?.ledger?.amount(.net) == nil && restored.desk!.hidden)
+        precondition(restored.desk?.tabs == [.overview, .spending, .accounts, .journal])
+        try restored.install([ledgerData, files[1]], mode: .retained)
+        try restored.restore()
+        precondition(restored.desk!.hidden && !restored.current!.visibleBalances)
+        precondition(restored.desk!.tabs == [.overview, .spending, .positions, .research, .review])
+        precondition(restored.desk!.ledger?.amount(.net) == 1686000 && restored.current!.notes.count == 1)
+        precondition(!restored.current!.notes[0].summary.contains("synthetic/card"))
+        print("WealthOS M2 ledger, evidence, precision, masking and atomic import checks passed")
         try restored.clear()
         precondition(!store.exists && restored.desk == nil)
         print("Household, cash bridge, privacy, restore and mixed file checks passed")

@@ -49,7 +49,9 @@ struct CockpitRoot: View {
     init() {
         #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-cockpitUITest") {
-                let dir = URL.applicationSupportDirectory.appendingPathComponent("SyntheticUITests")
+                let ledger = ProcessInfo.processInfo.arguments.contains("-ledgerUITest")
+                let dir = URL.applicationSupportDirectory.appendingPathComponent(
+                    ledger ? "LedgerUITests" : "SyntheticUITests")
                 _reader = StateObject(wrappedValue: Reader(store: Notebook(directory: dir)))
                 return
             }
@@ -57,12 +59,14 @@ struct CockpitRoot: View {
         _reader = StateObject(wrappedValue: Reader())
     }
     @Environment(\.colorScheme) private var mode
+    @State private var showingProblem = false
     @State private var picking = false
     @State private var pending: ReadingMode?
     @State private var choice = false
     @State private var started = false
     @State private var reset = false
     @State private var showDemo = false
+    @State private var ledgerDemo = false
     var body: some View {
         ZStack {
             if let desk = reader.desk {
@@ -99,7 +103,7 @@ struct CockpitRoot: View {
                         pick(mode)
                     } else if showDemo {
                         showDemo = false
-                        demo()
+                        demo(ledger: ledgerDemo)
                     }
                 }
             ) {
@@ -110,7 +114,8 @@ struct CockpitRoot: View {
                             pending = mode
                             reader.presented = false
                         },
-                        demo: {
+                        demo: { ledger in
+                            ledgerDemo = ledger
                             showDemo = true
                             reader.presented = false
                         }
@@ -123,7 +128,7 @@ struct CockpitRoot: View {
                 Button("仅本次查看") { pick(.temporary) }
                 Button("取消", role: .cancel) {}
             } message: {
-                Text("可同时选择一份财务月报和一份投资资料。保留后会替换原来的文件，便签仍在。")
+                Text("选择一份账本或月报，可同时选择投资资料。保留后会替换原来的文件，便签仍在。")
             }
             .fileImporter(isPresented: $picking, allowedContentTypes: [.json], allowsMultipleSelection: true)
         { result in
@@ -136,11 +141,10 @@ struct CockpitRoot: View {
             } catch {
                 if (error as NSError).code != NSUserCancelledError { reader.problem = "无法打开文件。请检查文件权限。" }
             }
-        }.alert(
-            "无法打开资料",
-            isPresented: Binding(get: { reader.problem != nil }, set: { if !$0 { reader.problem = nil } })
-        ) {
-            Button("知道了", role: .cancel) {}
+        }.onReceive(reader.$problem) { problem in
+            showingProblem = problem != nil
+        }.alert("无法打开资料", isPresented: $showingProblem) {
+            Button("知道了", role: .cancel) { reader.problem = nil }
         } message: {
             Text(reader.problem ?? "")
         }
@@ -150,20 +154,27 @@ struct CockpitRoot: View {
     private var welcome: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                Spacer(minLength: 214)
-                Text("个人财务").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                Text("查看收支、资产和投资研究")
+                Spacer(minLength: 142)
+                Text("WealthOS").font(.system(size: 44, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
+                Text("资产、收支和投资研究，一处看清。")
                     .font(.title3).readingSecondary().lineSpacing(5)
                 Button {
                     choice = true
                 } label: {
-                    ActionLabel(text: "打开文件")
+                    ActionLabel(text: "打开账本或投资资料")
                 }.buttonStyle(.plain).padding(.top, 16)
-                Button("查看示例") { demo() }.buttonStyle(.borderless).frame(minHeight: 44)
-                    .accessibilityIdentifier("demo")
-                Divider()
-                DisclosureGroup("怎么导入？") { Text("在「文件」中选中电脑导出的财务月报和投资资料。可以只选一份，也可以两份一起打开。") }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("试用示例").font(.subheadline.weight(.medium)).readingSecondary()
+                    example("账本与流水", detail: "从净消费追溯到信用卡退款", icon: "book.closed", ledger: true)
+                    Divider()
+                    example("月报与投资", detail: "查看备用金、持仓和研究便签", icon: "chart.pie", ledger: false)
+                }
+                DisclosureGroup("怎么导入？") {
+                    Text("在「文件」中选取电脑导出的 WealthOS 账本或财务月报，可同时选取投资资料。所有文件均为 JSON 格式。")
+                }
                     .font(.subheadline).readingSecondary()
+                Label("离线阅读 · 导入后默认隐藏财务金额", systemImage: "lock")
+                    .font(.footnote).readingSecondary()
                 if reader.store.exists {
                     Button("清除本机资料和便签", role: .destructive) { reset = true }
                         .confirmationDialog("清除本机资料和全部便签？", isPresented: $reset, titleVisibility: .visible) {
@@ -177,6 +188,19 @@ struct CockpitRoot: View {
                 Facade(prominent: true).frame(height: 420)
             }.ignoresSafeArea()
         }.disabled(reader.busy)
+    }
+
+    private func example(_ title: String, detail: String, icon: String, ledger: Bool) -> some View {
+        Button { demo(ledger: ledger) } label: {
+            HStack(spacing: 14) {
+                Image(systemName: icon).font(.title2).foregroundStyle(Color.accent(mode))
+                    .frame(width: 44, height: 44).background(Color.accent(mode).opacity(0.09), in: Circle())
+                Tappable {
+                    Text(title).font(.headline)
+                    Text(detail).font(.subheadline).readingSecondary()
+                }
+            }
+        }.buttonStyle(.plain).accessibilityIdentifier(ledger ? "ledger.demo" : "demo")
     }
 
     private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -210,14 +234,14 @@ struct CockpitRoot: View {
         pending = mode
         picking = true
     }
-    private func demo() {
-        guard let file = Bundle.main.url(forResource: "Sample", withExtension: "json"),
-            let june = Bundle.main.url(forResource: "June", withExtension: "json")
-        else {
+    private func demo(ledger: Bool) {
+        let names = ledger ? ["Ledger"] : ["Sample", "June"]
+        let urls = names.compactMap { Bundle.main.url(forResource: $0, withExtension: "json") }
+        guard urls.count == names.count else {
             reader.problem = "找不到演示资料。"
             return
         }
-        load([file, june], mode: .demo)
+        load(urls, mode: .demo)
     }
     private func load(_ urls: [URL], mode: ReadingMode) {
         guard !reader.busy else { return }
@@ -243,7 +267,7 @@ struct SourceSettings: View {
     @Environment(\.dismiss) private var dismiss
     let desk: Desk
     let open: (ReadingMode) -> Void
-    let demo: () -> Void
+    let demo: (Bool) -> Void
     @State private var alias = ""
     @State private var failed = false
     @State private var removing = false
@@ -256,7 +280,13 @@ struct SourceSettings: View {
                     if let f = desk.finance {
                         Pair(key: f.synthetic ? "财务示例" : "个人财务", value: f.dateLabel + " · " + f.statusLabel)
                     }
-                    if desk.finance != nil || desk.investment?.data.includesBalances == true {
+                    if let ledger = desk.ledger {
+                        Pair(key: ledger.space.title, value: ledger.space.name)
+                        Pair(key: "账本版本", value: "v" + ledger.report.version)
+                        Pair(key: "收支期间", value: ledger.report.period)
+                        Text("本机快照只读。需要更新时，请重新导出账本。").font(.footnote)
+                    }
+                    if desk.hasFinances || desk.investment?.data.includesBalances == true {
                         Toggle("隐藏数量和金额", isOn: $hidden).onChange(of: hidden) { _, _ in save() }
                     }
                 }
@@ -296,8 +326,9 @@ struct SourceSettings: View {
                             }
                         }
                     }
-                    if desk.mode != .demo { Button("查看示例", action: demo) }
-                    Text("同时选中财务月报和投资资料，就能在总览一起看。保留时会替换上次选的全部文件，便签仍在。").font(.footnote)
+                    if desk.mode != .demo || desk.ledger == nil { Button("查看账本示例") { demo(true) } }
+                    if desk.mode != .demo || desk.ledger != nil { Button("查看示例") { demo(false) } }
+                    Text("账本或月报均可与投资资料一起打开。保留时会替换上次选的全部文件，便签仍在。").font(.footnote)
                 }
                 Section {
                     if desk.mode != .retained {
@@ -357,6 +388,8 @@ enum Destination: String {
     case research = "研究"
     case review = "复核"
     case assets = "资产"
+    case accounts = "账户"
+    case journal = "流水"
     var icon: String {
         switch self {
         case .overview: "square.grid.2x2"
@@ -364,14 +397,16 @@ enum Destination: String {
         case .positions: "chart.pie"
         case .research: "book"
         case .review: "checklist"
-        case .assets: "building.columns"
+        case .assets, .accounts: "building.columns"
+        case .journal: "list.bullet.rectangle"
         }
     }
 }
 extension Desk {
     var tabs: [Destination] {
+        if ledger != nil && investment == nil { return [.overview, .spending, .accounts, .journal] }
         if investment == nil { return [.overview, .spending, .assets] }
-        if finance == nil { return [.overview, .positions, .research, .review] }
+        if !hasFinances { return [.overview, .positions, .research, .review] }
         return [.overview, .spending, .positions, .research, .review]
     }
     var queue: Int { investment?.data.decisions.count ?? 0 }
@@ -382,7 +417,11 @@ struct Landing: View {
     var body: some View {
         switch section {
         case .overview: Today(desk: desk)
-        case .spending: if let f = desk.finance { Spending(finance: f) }
+        case .spending:
+            if let ledger = desk.ledger { LedgerSpending(ledger: ledger) }
+            else if let f = desk.finance { Spending(finance: f) }
+        case .accounts: if let ledger = desk.ledger { LedgerAccounts(ledger: ledger) }
+        case .journal: if let ledger = desk.ledger { LedgerJournal(ledger: ledger) }
         case .assets: if let f = desk.finance { BalanceSheet(finance: f) }
         case .positions: if let r = desk.investment { Positions(reading: r) }
         case .research: if let r = desk.investment { Research(reading: r) }

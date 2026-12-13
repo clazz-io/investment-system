@@ -2,6 +2,63 @@ import XCTest
 
 // Runs only against the bundled synthetic dataset and an isolated app-support folder.
 final class ReviewFlow: XCTestCase {
+    @MainActor func testLedger() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = [
+            "-cockpitUITest", "-ledgerUITest", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN",
+        ]
+        app.launch()
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        func contains(_ text: String) -> XCUIElement {
+            app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS %@", text)
+            ).firstMatch
+        }
+        func capture(_ name: String) {
+            let image = XCTAttachment(screenshot: app.screenshot())
+            image.name = name
+            image.lifetime = .keepAlways
+            add(image)
+        }
+        XCTAssertTrue(button("ledger.demo").waitForExistence(timeout: 8))
+        capture("Ledger-Welcome")
+        button("ledger.demo").tap()
+        XCTAssertTrue(button("ledger.net").waitForExistence(timeout: 8))
+        XCTAssertTrue(button("ledger.net").label.contains("16,860"))
+        capture("Ledger-Overview")
+        button("amounts").tap()
+        XCTAssertFalse(contains("16,860").exists)
+        XCTAssertTrue(button("ledger.net").label.contains("••••"))
+        button("amounts").tap()
+        app.tabBars.buttons["收支"].tap()
+        XCTAssertTrue(button("ledger.credit").waitForExistence(timeout: 6))
+        if !button("ledger.credit").isHittable { app.swipeUp() }
+        XCTAssertTrue(button("ledger.credit").label.contains("800"))
+        capture("Ledger-Spending")
+        button("ledger.credit").tap()
+        XCTAssertTrue(contains("信用卡退款").waitForExistence(timeout: 6))
+        XCTAssertTrue(contains("−¥200").exists)
+        XCTAssertFalse(contains("还款").exists)
+        capture("Ledger-Evidence")
+        button("entry.2026-01-04").tap()
+        XCTAssertTrue(contains("synthetic/card-refund").waitForExistence(timeout: 6))
+        XCTAssertTrue(contains("借贷平衡").exists)
+        capture("Ledger-Event")
+        app.tabBars.buttons["账户"].tap()
+        XCTAssertTrue(contains("银行存款").waitForExistence(timeout: 5))
+        XCTAssertTrue(contains("13,640").exists)
+        app.tabBars.buttons["流水"].tap()
+        XCTAssertTrue(contains("钱包采买").waitForExistence(timeout: 5))
+        capture("Ledger-Journal")
+        button("本期消费").tap()
+        XCTAssertTrue(contains("信用卡退款").waitForExistence(timeout: 5))
+        XCTAssertFalse(contains("信用卡还款").exists)
+        button("现金变动").tap()
+        XCTAssertTrue(contains("信用卡还款").waitForExistence(timeout: 5))
+        XCTAssertFalse(contains("信用卡退款").exists)
+    }
+
     @MainActor func testReadAndResume() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

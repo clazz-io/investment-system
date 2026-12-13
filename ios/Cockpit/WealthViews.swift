@@ -30,11 +30,11 @@ struct Today: View {
     var body: some View {
         Page(feature: true) {
             HStack(spacing: 10) {
-                Text(desk.finance == nil ? "投资" : "总览").font(.largeTitle.bold()).accessibilityAddTraits(
+                Text("WealthOS").font(.system(.title, design: .rounded).bold()).accessibilityAddTraits(
                     .isHeader)
                 Text(desk.name).font(.footnote).readingSecondary()
                 Spacer()
-                if desk.finance != nil || desk.investment?.data.includesBalances == true {
+                if desk.hasFinances || desk.investment?.data.includesBalances == true {
                     Button {
                         reader.perform { try reader.conceal(!desk.hidden) }
                     } label: {
@@ -51,6 +51,9 @@ struct Today: View {
                     ).contentShape(Circle())
                 }.buttonStyle(.plain).floatingGlass(Circle(), active: true)
                     .accessibilityLabel("资料与账户").accessibilityIdentifier("today.account")
+            }
+            if let ledger = desk.ledger {
+                LedgerSummary(ledger: ledger)
             }
             if let f = desk.finance {
                 NetWorth(f: f, hidden: desk.hidden)
@@ -74,14 +77,14 @@ struct Today: View {
                 Divider()
             }
             if let reading = desk.investment {
-                Investing(reading: reading, standalone: desk.finance == nil)
+                Investing(reading: reading, standalone: !desk.hasFinances)
             } else {
                 Button {
                     reader.presented = true
                 } label: {
                     SectionLink(title: "投资研究", detail: "打开投资资料")
                 }.buttonStyle(.plain)
-                Text("同时选择月报和投资资料，可在这里一起查看。").font(.footnote).readingSecondary()
+                Text("投资资料可与账本或月报同时打开，持仓市值不会重复计入净资产。").font(.footnote).readingSecondary()
             }
         }
         #if os(iOS)

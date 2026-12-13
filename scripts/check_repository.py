@@ -11,7 +11,8 @@ import subprocess
 
 
 PRIVATE_ROOTS = {'data', 'private', 'reports', 'backups', '.venv', '.obsidian', '.superpowers'}
-# Only the two reviewed synthetic fixtures may use the mobile snapshot formats.
+# Only the reviewed synthetic fixtures may use the mobile snapshot formats.
+LEDGER_SHA256 = '30c5081f7a5d3e7a21c8e2e50a2d2afdb88ed2ae38deeaa49588f962ca34ecae'
 SAMPLE_SHA256 = '3116385165f9036f64e61f77a3bc715504bd166845eb5de38bdad00b32cd5f4e'
 FINANCE_SHA256 = '65116cf65054656e7398df0f7d50a91c182fa8ea6a9ff145002e507b55d43a9a'
 SECRET_PATTERNS = (
@@ -65,6 +66,10 @@ def main():
             if (name != 'ios/Cockpit/Resources/June.json'
                     or hashlib.sha256(content.encode()).hexdigest() != FINANCE_SHA256):
                 issues.append((name, 'private household summary in staged content'))
+        if content.lstrip().startswith('{') and 'wealthos.ledger.' in content:
+            if (name != 'ios/Cockpit/Resources/Ledger.json'
+                    or hashlib.sha256(content.encode()).hexdigest() != LEDGER_SHA256):
+                issues.append((name, 'private WealthOS ledger in staged content'))
         if LOCAL_PATH.search(content):
             issues.append((name, 'machine-local path is in staged content'))
         if any(pattern.search(content) for pattern in SECRET_PATTERNS):

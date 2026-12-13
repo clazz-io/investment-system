@@ -33,6 +33,7 @@ struct Note: Codable, Identifiable {
 struct Archive: Codable {
     var bytes: Data
     var finance: Finance?
+    var ledgerBytes: Data?
     var hidden: Bool?
     var notes = [Note]()
     var settings = [String: Preferences]()
@@ -120,10 +121,15 @@ struct Desk {
     let mode: ReadingMode
     var investment: Reading?
     var archive: Archive
+    let ledger: WealthLedger?
     var finance: Finance? { archive.finance }
+    var hasFinances: Bool { ledger != nil || finance != nil }
     var hidden: Bool { archive.hidden ?? investment?.preferences.hidden ?? false }
     init(_ archive: Archive, mode: ReadingMode) throws {
-        guard archive.finance?.valid != false, !archive.bytes.isEmpty || archive.finance != nil else {
+        ledger = try archive.ledgerBytes.map(WealthLedger.decode)
+        guard archive.finance?.valid != false, ledger == nil || archive.finance == nil,
+            !archive.bytes.isEmpty || archive.finance != nil || ledger != nil
+        else {
             throw Snapshot.ImportError.invalid
         }
         self.mode = mode
@@ -166,18 +172,22 @@ struct Desk {
             guard let header = try? JSONDecoder().decode(Header.self, from: file) else {
                 throw Snapshot.ImportError.invalid
             }
-            if header.contract != nil {
-                guard header.schemaVersion == nil, archive.finance == nil else {
+            if let contract = header.contract {
+                guard header.schemaVersion == nil, archive.finance == nil, archive.ledgerBytes == nil else {
                     throw Snapshot.ImportError.selection
                 }
-                archive.finance = try Finance.decode(file)
+                if contract == WealthLedger.format {
+                    archive.ledgerBytes = file
+                } else {
+                    archive.finance = try Finance.decode(file)
+                }
             } else {
                 guard !investment else { throw Snapshot.ImportError.selection }
                 archive.bytes = file
                 investment = true
             }
         }
-        if archive.finance != nil { archive.hidden = mode != .demo }
+        if archive.finance != nil || archive.ledgerBytes != nil { archive.hidden = mode != .demo }
         if mode == .retained && store.exists {
             let prior = try store.read()
             archive.notes = prior.notes
