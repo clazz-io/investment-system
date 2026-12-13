@@ -46,6 +46,7 @@ sid="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["security
 sample=ios/Cockpit/Resources/Sample.json
 "$tmp/reader" "$sample" "$tmp/default.mobile.json" "$tmp/balances.mobile.json" \
     "$tmp/unknown.mobile.json" "$tmp/earlier.mobile.json" "$tmp/watch.mobile.json" "$tmp/legacy.mobile.json"
+python ios/Tests/sync_fixture.py host "$tmp/reader"
 
 if xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
     common=(-project ios/Cockpit.xcodeproj -scheme Cockpit -configuration Debug -derivedDataPath "$tmp/derived")
@@ -75,8 +76,9 @@ if xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
             xcrun simctl io "$device" recordVideo --codec=h264 --force "$out/review.mp4" &
             recorder=$!
             status=0
-            xcodebuild "${common[@]}" test-without-building -resultBundlePath "$tmp/reading.xcresult" \
-                -only-testing:CockpitUITests/ReviewFlow || status=$?
+            python ios/Tests/sync_fixture.py simulator "$device" \
+                xcodebuild "${common[@]}" test-without-building -resultBundlePath "$tmp/reading.xcresult" \
+                -only-testing:CockpitUITests/LinkFlow -only-testing:CockpitUITests/ReviewFlow || status=$?
             kill -INT "$recorder" 2>/dev/null || true
             wait "$recorder" || true
             xcrun xcresulttool export attachments --path "$tmp/reading.xcresult" --output-path "$out/stills"
@@ -102,7 +104,7 @@ if [[ "${1:-}" == --preview ]]; then
 <key>CFBundleIdentifier</key><string>io.clazz.InvestmentCockpit.preview</string>
 <key>CFBundleName</key><string>WealthOS 预览</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>CFBundleDevelopmentRegion</key><string>zh-Hans</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>

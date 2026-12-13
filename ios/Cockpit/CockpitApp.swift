@@ -49,9 +49,10 @@ struct CockpitRoot: View {
     init() {
         #if DEBUG && targetEnvironment(simulator)
             if ProcessInfo.processInfo.arguments.contains("-cockpitUITest") {
+                let sync = ProcessInfo.processInfo.arguments.contains("-syncUITest")
                 let ledger = ProcessInfo.processInfo.arguments.contains("-ledgerUITest")
                 let dir = URL.applicationSupportDirectory.appendingPathComponent(
-                    ledger ? "LedgerUITests" : "SyntheticUITests")
+                    sync ? "SyncUITests" : (ledger ? "LedgerUITests" : "SyntheticUITests"))
                 _reader = StateObject(wrappedValue: Reader(store: Notebook(directory: dir)))
                 return
             }
@@ -59,6 +60,9 @@ struct CockpitRoot: View {
         _reader = StateObject(wrappedValue: Reader())
     }
     @Environment(\.colorScheme) private var mode
+    @Environment(\.scenePhase) private var phase
+    @State private var linking = false
+    @State private var pendingLink = false
     @State private var showingProblem = false
     @State private var picking = false
     @State private var pending: ReadingMode?
@@ -90,16 +94,30 @@ struct CockpitRoot: View {
                     .regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             }
         }.tint(.accent(mode))
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if reader.connection != nil && reader.syncState != .current && reader.syncState != .checking {
+                    SyncIndicator().padding(.horizontal, 18).padding(.vertical, 9).background(.regularMaterial)
+                }
+            }
             .modifier(Shield())
             .task {
                 guard !started else { return }
-                reader.perform { try reader.restore() }
+                reader.isForeground = phase == .active
+                reader.perform { try reader.start() }
                 started = true
             }
+            .onChange(of: phase) { _, next in
+                reader.isForeground = next == .active
+                if reader.isForeground { reader.refreshSync() } else { reader.pauseSync() }
+            }
+            .sheet(isPresented: $linking) { SyncLogin().privateSheet() }
             .sheet(
                 isPresented: $reader.presented,
                 onDismiss: {
-                    if let mode = pending {
+                    if pendingLink {
+                        pendingLink = false
+                        linking = true
+                    } else if let mode = pending {
                         pick(mode)
                     } else if showDemo {
                         showDemo = false
@@ -107,9 +125,15 @@ struct CockpitRoot: View {
                     }
                 }
             ) {
-                if let desk = reader.desk {
+                if reader.connection != nil {
+                    SyncSettings().privateSheet()
+                } else if let desk = reader.desk {
                     SourceSettings(
                         desk: desk,
+                        connect: {
+                            pendingLink = true
+                            reader.presented = false
+                        },
                         open: { mode in
                             pending = mode
                             reader.presented = false
@@ -158,11 +182,14 @@ struct CockpitRoot: View {
                 Text("WealthOS").font(.system(size: 44, weight: .bold, design: .rounded)).accessibilityAddTraits(.isHeader)
                 Text("资产、收支和投资研究，一处看清。")
                     .font(.title3).readingSecondary().lineSpacing(5)
-                Button {
-                    choice = true
-                } label: {
-                    ActionLabel(text: "打开账本或投资资料")
-                }.buttonStyle(.plain).padding(.top, 16)
+                VStack(spacing: 6) {
+                    Button { linking = true } label: {
+                        ActionLabel(text: "连接 WealthOS")
+                    }.buttonStyle(.plain).accessibilityIdentifier("sync.connect")
+                    Button { choice = true } label: {
+                        Label("打开本机账本或投资资料", systemImage: "folder").frame(minHeight: 44)
+                    }.buttonStyle(.borderless)
+                }.padding(.top, 8)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("试用示例").font(.subheadline.weight(.medium)).readingSecondary()
                     example("账本与流水", detail: "从净消费追溯到信用卡退款", icon: "book.closed", ledger: true)
@@ -173,7 +200,7 @@ struct CockpitRoot: View {
                     Text("在「文件」中选取电脑导出的 WealthOS 账本或财务月报，可同时选取投资资料。所有文件均为 JSON 格式。")
                 }
                     .font(.subheadline).readingSecondary()
-                Label("离线阅读 · 导入后默认隐藏财务金额", systemImage: "lock")
+                Label("只读同步 · 财务金额默认隐藏", systemImage: "lock")
                     .font(.footnote).readingSecondary()
                 if reader.store.exists {
                     Button("清除本机资料和便签", role: .destructive) { reset = true }
@@ -266,6 +293,7 @@ struct SourceSettings: View {
     @EnvironmentObject private var reader: Reader
     @Environment(\.dismiss) private var dismiss
     let desk: Desk
+    let connect: () -> Void
     let open: (ReadingMode) -> Void
     let demo: (Bool) -> Void
     @State private var alias = ""
@@ -316,6 +344,7 @@ struct SourceSettings: View {
                     }
                 }
                 Section("打开文件") {
+                    Button("连接 WealthOS", action: connect).accessibilityIdentifier("sync.connect")
                     Button("导入并保留在本机") { open(.retained) }
                     Button("仅本次查看") { open(.temporary) }
                     if desk.mode != .retained && reader.store.exists {

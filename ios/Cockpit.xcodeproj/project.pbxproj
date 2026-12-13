@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		0370FCDA5880DA73A762C94C /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A01DA3CEF53A5153B73CCF15 /* Foundation.framework */; };
 		12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D8C37D630713AFA363CE9FE /* Finance.swift */; };
+		3AFF65E0EEBD42C587B7A57D /* SyncViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9181DC8FBE9849938F89C251 /* SyncViews.swift */; };
+		F0BB9C53AD1143218B3AC984 /* LedgerSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 66044C3F21964D8CA16B4B72 /* LedgerSync.swift */; };
 		15FDFF6BB7214A27A1CD43F3 /* LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */; };
 		13813EA1F2AD4E37B445E2F4 /* WealthLedger.swift in Sources */ = {isa = PBXBuildFile; fileRef = 508098B79B7C40839EB1BD9E /* WealthLedger.swift */; };
 		41E8EB7A64E2C257A4360663 /* Research.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED785FF8F7522AFF8070709 /* Research.swift */; };
@@ -42,6 +44,8 @@
 /* Begin PBXFileReference section */
 		039D2224380150B8946846A3 /* Notebook.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Notebook.swift; sourceTree = "<group>"; };
 		0D8C37D630713AFA363CE9FE /* Finance.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Finance.swift; sourceTree = "<group>"; };
+		9181DC8FBE9849938F89C251 /* SyncViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SyncViews.swift; sourceTree = "<group>"; };
+		66044C3F21964D8CA16B4B72 /* LedgerSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LedgerSync.swift; sourceTree = "<group>"; };
 		0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LedgerViews.swift; sourceTree = "<group>"; };
 		508098B79B7C40839EB1BD9E /* WealthLedger.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WealthLedger.swift; sourceTree = "<group>"; };
 		131DEF0992325DF8440B392F /* Cockpit.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Cockpit.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -155,6 +159,8 @@
 				039D2224380150B8946846A3 /* Notebook.swift */,
 				6907780FDE5675DBCB144706 /* Reading.swift */,
 				0D8C37D630713AFA363CE9FE /* Finance.swift */,
+				9181DC8FBE9849938F89C251 /* SyncViews.swift */,
+				66044C3F21964D8CA16B4B72 /* LedgerSync.swift */,
 				0B3C4B2FB0054879A1D74C37 /* LedgerViews.swift */,
 				508098B79B7C40839EB1BD9E /* WealthLedger.swift */,
 				49175B45B6AC8EBCA6CD3E22 /* WealthViews.swift */,
@@ -268,6 +274,8 @@
 				D58166534BDE93C1F32F5C18 /* Notebook.swift in Sources */,
 				AFBA93C33E4CCEF560C9AC5F /* Reading.swift in Sources */,
 				12A17CBA1422709CD1FEBDF8 /* Finance.swift in Sources */,
+				3AFF65E0EEBD42C587B7A57D /* SyncViews.swift in Sources */,
+				F0BB9C53AD1143218B3AC984 /* LedgerSync.swift in Sources */,
 				15FDFF6BB7214A27A1CD43F3 /* LedgerViews.swift in Sources */,
 				13813EA1F2AD4E37B445E2F4 /* WealthLedger.swift in Sources */,
 				EB7BD3EB18D2A1EE8901DEBB /* WealthViews.swift in Sources */,
@@ -315,7 +323,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = WealthOS;
@@ -472,7 +480,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = WealthOS;

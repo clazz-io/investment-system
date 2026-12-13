@@ -9,6 +9,7 @@ import SwiftUI
 #endif
 
 enum ReadingMode: String {
+    case synced = "在线账本"
     case demo = "合成演示"
     case retained = "已保留在本机"
     case temporary = "仅本次查看"
@@ -34,6 +35,8 @@ struct Archive: Codable {
     var bytes: Data
     var finance: Finance?
     var ledgerBytes: Data?
+    var connectionID: UUID?
+    var updatedAt: Date?
     var hidden: Bool?
     var notes = [Note]()
     var settings = [String: Preferences]()
@@ -137,6 +140,7 @@ struct Desk {
         investment = archive.bytes.isEmpty ? nil : try Reading(archive, mode: mode)
     }
     var name: String {
+        if mode == .synced { return "在线" }
         if mode == .demo { return "示例" }
         if finance?.synthetic == true { return "财务示例" }
         return mode == .temporary ? "临时查看" : "本机"
@@ -145,7 +149,11 @@ struct Desk {
 
 @MainActor final class Reader: ObservableObject {
     let store: Notebook
-    @Published private(set) var desk: Desk?
+    @Published var desk: Desk?
+    @Published var syncState: SyncState = .paused
+    var connection: SyncProfile?
+    var syncWorker: Task<Void, Never>?
+    var isForeground = true
     var current: Reading? { desk?.investment }
     @Published var problem: String?
     @Published var presented = false
@@ -160,7 +168,7 @@ struct Desk {
     }
     // Only combine files selected in the same operation. Never pair with an earlier account by date.
     func install(_ files: [Data], mode: ReadingMode) throws {
-        guard (1...2).contains(files.count) else { throw Snapshot.ImportError.selection }
+        guard connection == nil, mode != .synced, (1...2).contains(files.count) else { throw Snapshot.ImportError.selection }
         var archive = Archive(bytes: Data())
         struct Header: Decodable {
             let contract: String?
@@ -199,7 +207,7 @@ struct Desk {
         if mode == .retained { try store.write(archive) }
         switchTo(next)
     }
-    private func switchTo(_ reading: Desk?) {
+    func switchTo(_ reading: Desk?) {
         if let old = current, old.mode == .demo { demo = old.archive }
         desk = reading
         session = UUID()

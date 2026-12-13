@@ -3,8 +3,12 @@ import SwiftUI
 
 @main
 struct ReaderTests {
-    @MainActor static func main() throws {
+    @MainActor static func main() async throws {
         let args = CommandLine.arguments
+        if args.count == 3 && args[1] == "--sync" {
+            try await sync(URL(fileURLWithPath: args[2]))
+            return
+        }
         let sample = URL(fileURLWithPath: args[1])
         let d = try Snapshot.read(from: sample)
         precondition(d.positions.count == 3 && d.history.count == 1)
@@ -291,5 +295,68 @@ struct ReaderTests {
         precondition(!store.exists && restored.desk == nil)
         print("Household, cash bridge, privacy, restore and mixed file checks passed")
         print("Swift snapshot, presentation and invalid input checks passed")
+    }
+
+    @MainActor static func sync(_ file: URL) async throws {
+        let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        let token = String(lines[1])
+        let origin = "http://127.0.0.1:\(lines[0])"
+        for invalid in ["http://example.com", "https://user@host", origin + "/other",
+                        origin + "?token=oops", origin + "#part", "http://127.0.0.1.example.com:80"] {
+            precondition((try? LedgerClient(address: invalid, token: token)) == nil)
+        }
+        precondition((try? LedgerClient(address: origin, token: token + "\n")) == nil)
+        let client = try LedgerClient(address: origin, token: token)
+        let spaces = try await client.spaces()
+        precondition(spaces.count == 1)
+        let id = spaces[0].id
+        let profile = client.profile(space: id, remember: false)
+        let first = try await client.read(space: id, after: nil, wait: false)!
+        precondition(first.ledger?.report.version == "22" && first.hidden)
+        for (after, expected) in [(24, SyncError.rollback), (25, .mismatch), (26, .invalid),
+                                  (27, .oversized), (28, .rollback)] {
+            do {
+                _ = try await client.read(space: id, after: UInt64(after), wait: false)
+                preconditionFailure("invalid response accepted")
+            } catch let error as SyncError { precondition(error == expected) }
+        }
+        let unchanged = try await client.read(space: id, after: 23, wait: false)
+        precondition(unchanged == nil)
+        let reader = Reader(store: Notebook(directory: file.deletingLastPathComponent()))
+        precondition(!reader.store.exists)
+        reader.isForeground = false
+        try reader.connect(profile, first: first)
+        precondition(reader.syncState == .paused && reader.desk?.ledger?.amount(.net) == 1686000)
+        reader.isForeground = true
+        try reader.conceal(false)
+        reader.active = 1
+        reader.refreshSync()
+        for _ in 0..<80 where reader.syncState != .retrying {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        precondition(reader.syncState == .retrying && reader.desk?.ledger?.report.version == "22")
+        for _ in 0..<150 where reader.desk?.ledger?.report.version != "23" {
+            try await Task.sleep(nanoseconds: 40_000_000)
+        }
+        precondition(reader.desk?.ledger?.amount(.net) == 1684750)
+        precondition(reader.active == 1 && reader.desk?.hidden == false)
+        reader.pauseSync()
+        precondition(reader.syncState == .paused)
+        reader.refreshSync()
+        reader.disconnect()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        precondition(reader.desk == nil && reader.connection == nil && !reader.store.exists)
+        let revoked = client.profile(space: UUID(), remember: false)
+        do {
+            try reader.connect(revoked, first: first)
+            preconditionFailure("cross-space connection")
+        } catch SyncError.mismatch {}
+        let denied = try LedgerClient(address: origin, token: String(token.reversed()))
+        try reader.connect(denied.profile(space: id, remember: false), first: first)
+        for _ in 0..<80 where reader.connection != nil {
+            try await Task.sleep(nanoseconds: 25_000_000)
+        }
+        precondition(reader.connection == nil && reader.problem == SyncError.unauthorized.message)
+        print("Live ledger: origin, redirects, scope, version, retry, foreground, cancellation and revocation passed")
     }
 }

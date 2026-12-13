@@ -176,3 +176,60 @@ final class ReviewFlow: XCTestCase {
         XCTAssertTrue(element("today.change").waitForExistence(timeout: 5))
     }
 }
+
+// Only run on a disposable simulator prepared by verify.sh.
+final class LinkFlow: XCTestCase {
+    @MainActor func testForegroundSync() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-cockpitUITest", "-syncUITest", "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
+        func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
+        func tap(_ id: String, line: UInt = #line) {
+            XCTAssertTrue(button(id).waitForExistence(timeout: 8), id, line: line)
+            button(id).tap()
+        }
+        func waitForLabel(_ fragment: String) {
+            let predicate = NSPredicate(format: "label CONTAINS %@", fragment)
+            let query = app.descendants(matching: .any).matching(predicate)
+            XCTAssertTrue(query.firstMatch.waitForExistence(timeout: 18), fragment)
+        }
+        func disconnect() {
+            tap("today.account")
+            XCTAssertTrue(button("sync.refresh").waitForExistence(timeout: 8))
+            if !button("断开连接").isHittable { app.swipeUp() }
+            tap("断开连接")
+            tap("断开并清除")
+        }
+        app.launch()
+        if !button("sync.connect").waitForExistence(timeout: 4) { disconnect() }
+        tap("sync.connect")
+        tap("sync.spaces")
+        let remember = app.switches["sync.remember"].firstMatch
+        XCTAssertTrue(remember.waitForExistence(timeout: 8))
+        remember.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        XCTAssertEqual(remember.value as? String, "1")
+        tap("sync.space")
+        XCTAssertTrue(button("ledger.net").waitForExistence(timeout: 10))
+        XCTAssertTrue(button("ledger.net").label.contains("••••"))
+        tap("amounts")
+        waitForLabel("16,847.50")
+        waitForLabel("v23")
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Sync-AfterCommit"
+        shot.lifetime = .keepAlways
+        add(shot)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(button("ledger.net").waitForExistence(timeout: 10))
+        XCTAssertTrue(button("ledger.net").label.contains("••••"))
+        waitForLabel("实时同步中")
+        tap("amounts")
+        waitForLabel("16,847.50")
+        disconnect()
+        XCTAssertTrue(button("sync.connect").waitForExistence(timeout: 8))
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(button("sync.connect").waitForExistence(timeout: 8))
+        XCTAssertFalse(button("ledger.net").exists)
+    }
+}

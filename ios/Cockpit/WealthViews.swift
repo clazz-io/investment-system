@@ -53,6 +53,7 @@ struct Today: View {
                     .accessibilityLabel("资料与账户").accessibilityIdentifier("today.account")
             }
             if let ledger = desk.ledger {
+                if reader.syncState == .current || reader.syncState == .checking { SyncIndicator() }
                 LedgerSummary(ledger: ledger)
             }
             if let f = desk.finance {
@@ -78,7 +79,7 @@ struct Today: View {
             }
             if let reading = desk.investment {
                 Investing(reading: reading, standalone: !desk.hasFinances)
-            } else {
+            } else if reader.connection == nil {
                 Button {
                     reader.presented = true
                 } label: {
