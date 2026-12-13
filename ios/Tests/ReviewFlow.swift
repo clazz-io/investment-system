@@ -135,17 +135,15 @@ final class ReviewFlow: XCTestCase {
                 .firstMatch.waitForExistence(timeout: 4))
         capture("05-H")
         touch("valuation.old")
-        XCTAssertEqual(element("valuation.old").value as? String, "已展开")
+        XCTAssertTrue(element("history.close").waitForExistence(timeout: 8))
+        XCTAssertTrue(element("history.base.price").waitForExistence(timeout: 5))
+        XCTAssertEqual(element("history.base.price").value as? String, "11 HKD")
+        XCTAssertEqual(element("history.base.margin").value as? String, "0%")
         app.swipeUp()
-        for value in ["11 HKD", "0%"] {
-            XCTAssertTrue(
-                app.descendants(matching: .any).matching(
-                    NSPredicate(format: "label CONTAINS %@", value)
-                ).firstMatch.waitForExistence(timeout: 5))
-        }
+        XCTAssertTrue(element("history.bull.margin").waitForExistence(timeout: 5))
         capture("06-Historical")
-        app.swipeDown()
-        if !element("依据").isHittable { app.swipeDown() }
+        touch("history.close")
+        XCTAssertTrue(element("valuation.old").waitForExistence(timeout: 5))
         touch("依据")
         capture("07-Sources")
         touch("compose")

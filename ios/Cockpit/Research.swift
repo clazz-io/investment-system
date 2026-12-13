@@ -142,7 +142,7 @@ struct CompanyDetail: View {
                     Choices(
                         titles: company.rows.map { $0.shareLabel + " · " + $0.symbol }, selection: $selected)
                 }
-                // Keep one stable child in the lazy scroll view when historical rows change height.
+                // Reset the valuation and its presentation when switching share classes.
                 VStack(alignment: .leading, spacing: 16) {
                     ValuationView(row: row)
                 }.id(row.securityId ?? row.symbol)
@@ -345,38 +345,17 @@ struct ValuationView: View {
             }
             if row.needsNewValue || row.marginOnly {
                 Button {
-                    showOld.toggle()
+                    showOld = true
                 } label: {
                     HStack {
                         Text(row.marginOnly ? "查看旧安全边际" : "查看旧估值")
                         Spacer()
-                        Image(systemName: showOld ? "chevron.up" : "chevron.down")
-                            .font(.footnote.weight(.semibold)).accessibilityHidden(true)
+                        Image(systemName: "clock.arrow.circlepath").accessibilityHidden(true)
                     }.frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityIdentifier("valuation.old")
-                    .accessibilityValue(showOld ? "已展开" : "已收起")
-                if showOld {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("以下是当时保存的数值，仅供回看。").font(.footnote)
-                        ForEach(row.scenarios.indices, id: \.self) { i in
-                            let s = row.scenarios[i]
-                            if !s.price.usable || !s.margin.usable {
-                                Divider()
-                                if !s.price.usable {
-                                    Pair(
-                                        key: Display.label(s.key) + " · 每股价值",
-                                        value: Display.amount(s.price.value, unit))
-                                }
-                                if !s.margin.usable {
-                                    Pair(
-                                        key: Display.label(s.key) + " · 安全边际",
-                                        value: Display.number(s.margin.value, ratio: true))
-                                }
-                                Limits(values: s.margin.reasons)
-                            }
-                        }
-                    }.readingSecondary().padding(.vertical, 8)
-                }
+                    .sheet(isPresented: $showOld) {
+                        HistoricalValuation(row: row).privateSheet()
+                    }
             }
             Anchor(context: row.scenarioContext, at: row.l2At)
             DisclosureGroup("估值依据与版本") {
@@ -406,6 +385,52 @@ struct ValuationView: View {
                 }
             }.frame(minHeight: 44)
         }
+    }
+}
+
+// Historical values stay separate from current estimates and never resize the company scroll view.
+private struct HistoricalValuation: View {
+    @Environment(\.dismiss) private var dismiss
+    let row: Position
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(row.shareLabel + " · " + row.symbol).font(.headline)
+                    Notice(text: "以下是当时保存的数值，仅供回看。", warning: true)
+                    Anchor(context: row.scenarioContext, at: row.l2At)
+                    ForEach(row.scenarios.indices, id: \.self) { i in
+                        let scenario = row.scenarios[i]
+                        if !scenario.price.usable || !scenario.margin.usable {
+                            Divider()
+                            Text(Display.label(scenario.key)).font(.headline)
+                            if !scenario.price.usable {
+                                historicalValue(
+                                    "每股价值", Display.amount(scenario.price.value, row.currency ?? "币种未知"),
+                                    id: scenario.key + ".price")
+                            }
+                            if !scenario.margin.usable {
+                                historicalValue(
+                                    "安全边际", Display.number(scenario.margin.value, ratio: true),
+                                    id: scenario.key + ".margin")
+                            }
+                            Limits(values: scenario.margin.reasons)
+                        }
+                    }
+                }.frame(maxWidth: 620, alignment: .leading).padding(22)
+            }.navigationTitle(row.marginOnly ? "历史安全边际" : "历史估值").inlineTitle()
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { dismiss() }.accessibilityIdentifier("history.close")
+                    }
+                }
+        }
+    }
+
+    private func historicalValue(_ title: String, _ value: String, id: String) -> some View {
+        Pair(key: title, value: value).accessibilityLabel(title).accessibilityValue(value)
+            .accessibilityIdentifier("history." + id)
     }
 }
 
