@@ -524,20 +524,15 @@ def context(book, review_id):
 
 
 def manual(book):
-    active = list(mappings(book, book.at))
-    return [
-        dict(
-            r,
-            decision=book.get("feedback", r["ref"]["object_id"], False),
-            security_id=next(
-                (m["security_id"] for m in active if m["company_id"] == r["data"]["company_id"]), None
-            ),
-        )
-        for r in book.rows("item")
-    ]
+    from .review_queue import manual_reviews
+
+    return manual_reviews(book)
 
 
-def cockpit(book, ledger, account=None):
+def cockpit(book, ledger, account=None, queue="all", status="all"):
+    from .review_queue import review_queue
+
+    reviews = review_queue(book, queue, status, summary_only=True)
     register_utc_clock(ledger)
     accounts = {
         r["account_ref"] or account_reference(r["account_id"]): r["account_id"]
@@ -560,11 +555,7 @@ def cockpit(book, ledger, account=None):
         accounts=list(accounts),
         portfolio=selected,
         history=history,
-        pending=[
-            r
-            for r in manual(book)
-            if not r["decision"] or r["decision"]["data"]["outcome"] == "needs_followup"
-        ],
+        **reviews,
         changes=[v for v in book.rows("thesis") if v["data"]["status"] in ("challenged", "falsified")],
         opportunities=opportunities(book, unique=True)["cards"][:5],
         monitoring_status="incomplete",

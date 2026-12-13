@@ -5,7 +5,10 @@
 <form action="/" class="cockpit-tools">
 <label>账户 <select name="account">{% for a in focus.accounts %}<option {% if view and view.account_ref==a %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
 <label>历史截止 <input name="as_of" value="{{ focus.as_of }}"></label><button>切换</button><a href="/{% if view %}?account={{ view.account_ref|urlencode }}{% endif %}">最新</a></form>
-<p class="muted">页面时间采用上海时区，截止输入保留原始偏移量。监控覆盖不足，尚无法判断是否有重要变化。 <a href="/research/reviews?as_of={{ t }}">手工待办 {{ focus.pending|length }}</a></p>
+<p class="muted">页面时间采用上海时区，截止输入保留原始偏移量。监控覆盖不足，尚无法判断是否有重要变化。
+{% if focus.review_queue != 'event' and focus.review_status in ('all','open') %}
+<a href="/research/reviews?as_of={{ t }}&amp;queue=manual&amp;status=open">手工待办 {{ focus.review_counts.manual.open }}</a>
+{% endif %}</p>
 {% for change in focus.changes %}<p class="badge badge-warn">重大反例 · {{ change.data.headline }} · {{ change.data.reason }}</p>{% endfor %}
 {% if view %}
 <p><a href="/portfolio/{{ view.account_ref }}?as_of={{ t }}">账户 {{ view.account_ref }}</a> · 快照 {{ view.snapshot_date or '未知' }} · 净值 {{ num(view.nav) }} · 风险 {{ view.risk_status|cockpit_label }} · 估值覆盖 {{ view.coverage.valuation_covered }} / {{ num(view.coverage.known_positions) }}</p>

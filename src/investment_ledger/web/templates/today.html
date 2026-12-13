@@ -1,7 +1,30 @@
 {% extends "base.html" %}
 {% block title %}今日 · 投资账本{% endblock %}
 {% block content %}
-{% if local_research %}{% include "research_focus.html" %}{% endif %}
+{% if local_research %}
+{% set counts = focus.review_counts %}
+{% set reviews = '/research/reviews?as_of=' ~ (focus.as_of|urlencode) %}
+<section class="healthbar" aria-label="研究复核">
+  <a href="{{ reviews }}&amp;queue={{ focus.review_queue }}&amp;status={{ focus.review_status }}">研究复核 · 待复核 {{ counts.all.open }} / {{ counts.all.total }} 项</a>
+  {% if focus.review_queue != 'all' or focus.review_status != 'all' %}
+    <span>已筛选 · {{ review_queues.get(focus.review_queue, '全部队列') }} · {{ review_states.get(focus.review_status, '待复核' if focus.review_status == 'open' else '全部状态') }}</span>
+    <a href="{{ request.url.include_query_params(queue='all', status='all', as_of=focus.as_of) }}">清除筛选</a>
+  {% endif %}
+  {% for key, label in review_queues.items() %}
+    {% set text = label ~ ' ' ~ counts[key].open ~ ' / ' ~ counts[key].total %}
+    {% if focus.review_queue == 'all' %}
+      <a href="{{ reviews }}&amp;queue={{ key }}&amp;status={{ focus.review_status }}">{{ text }}</a>
+    {% else %}<span>{{ text }}</span>{% endif %}
+  {% endfor %}
+  {% for key, label in review_states.items() %}
+    {% set text = label ~ ' ' ~ counts.all[key] %}
+    {% if focus.review_status == 'all' %}
+      <a href="{{ reviews }}&amp;queue={{ focus.review_queue }}&amp;status={{ key }}">{{ text }}</a>
+    {% else %}<span>{{ text }}</span>{% endif %}
+  {% endfor %}
+</section>
+{% include "research_focus.html" %}
+{% endif %}
 {% set health = dashboard.health %}
 <section class="healthbar status-{{ health.status }}" aria-label="数据健康">
   <span class="status-icon" aria-hidden="true">{% if health.status == 'green' %}●{% elif health.status == 'yellow' %}▲{% elif health.status == 'red' %}■{% else %}?{% endif %}</span>

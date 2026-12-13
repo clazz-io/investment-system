@@ -21,6 +21,7 @@ from ..app.queries import health as health_queries
 from ..app.queries import portfolios as portfolio_queries
 from ..app.queries import audit as audit_queries
 from ..app.queries import macro as macro_queries
+from ..app.queries.review_queue import review_queue
 from ..app.queries.watchlists import visible_topics
 from ..app.queries.validation import validation_result
 from ..cockpit_history import end_of_day
@@ -41,6 +42,16 @@ from .security import (
 
 _WEB_DIR = Path(__file__).resolve().parent
 _templates = Jinja2Templates(directory=str(_WEB_DIR / "templates"))
+
+_REVIEW_QUEUES = {"manual": "人工复核", "event": "研究事件"}
+_REVIEW_STATES = {
+    "pending": "待处理",
+    "needs_followup": "继续跟进",
+    "completed": "已完成",
+    "closed": "已关闭",
+    "due": "当日到期",
+    "overdue": "已逾期",
+}
 
 
 def display_number(value):
@@ -651,9 +662,11 @@ def create_app(
         return read_cockpit(as_of, cockpit_queries.opportunities, q, unique, order, page)
 
     @app.get("/api/v1/research/cockpit", dependencies=[RequireSession])
-    def cockpit_view(account: str | None = None, as_of: str | None = None):
+    def cockpit_view(
+        account: str | None = None, as_of: str | None = None, queue: str = "all", status: str = "all"
+    ):
         return read_cockpit(
-            as_of, cockpit_queries.cockpit, _resolve_account(pool, account) if account else None
+            as_of, cockpit_queries.cockpit, _resolve_account(pool, account) if account else None, queue, status
         )
 
     @app.get("/api/v1/research/portfolio-review", dependencies=[RequireSession])
@@ -663,6 +676,10 @@ def create_app(
     @app.get("/api/v1/research/reviews", dependencies=[RequireSession])
     def manual_reviews(as_of: str | None = None):
         return read_cockpit(as_of, cockpit_queries.manual)
+
+    @app.get("/api/v1/research/review-queue", dependencies=[RequireSession])
+    def review_queue_view(as_of: str | None = None, queue: str = "all", status: str = "all"):
+        return read_cockpit(as_of, review_queue, queue, status)
 
     @app.get("/research/sources/{evidence_id}/{version}", dependencies=[RequireSession])
     def evidence_bytes(evidence_id: str, version: int, as_of: str | None = None):
@@ -685,9 +702,9 @@ def create_app(
     def login_page(request: Request):
         return _render(request, "login.html", {})
 
-    def page_focus(account, as_of):
+    def page_focus(account, as_of, queue="all", status="all"):
         if not disable_cockpit:
-            return cockpit_view(account, as_of)
+            return cockpit_view(account, as_of, queue, status)
         try:
             at = research_time(as_of, clock.now())
         except ValueError as exc:
@@ -701,8 +718,11 @@ def create_app(
         return dict(as_of=at, portfolio=data)
 
     @app.get("/", dependencies=[RequireSession])
-    def today_page(request: Request, as_of: str | None = None, account: str | None = None):
-        focus = page_focus(account, as_of)
+    def today_page(
+        request: Request, as_of: str | None = None, account: str | None = None,
+        queue: str = "all", status: str = "all",
+    ):
+        focus = page_focus(account, as_of, queue, status)
         cutoff = datetime.fromisoformat(focus["as_of"])
         evidence_day = now_shanghai(cutoff).date()
         if cutoff < end_of_day(evidence_day):
@@ -727,6 +747,8 @@ def create_app(
             {
                 "dashboard": payload,
                 "focus": focus,
+                "review_queues": _REVIEW_QUEUES,
+                "review_states": _REVIEW_STATES,
                 "topics": journal_topics(cutoff),
                 "board": board,
                 "day": now_shanghai(cutoff).date(),
@@ -960,16 +982,14 @@ def create_app(
         )
 
     @app.get("/research/reviews", dependencies=[RequireSession])
-    def research_reviews(request: Request, as_of: str | None = None):
-        from ..research_cycle import reviews
-        cutoff = local_research_cutoff(as_of)
-        with closing(research_pool.connect()) as conn:
-            items = reviews(conn, cutoff.isoformat())
-        items.sort(key=lambda row: (row["outcome"] != "pending", not row["evidence"]["hypothesis_hits"]))
+    def research_reviews(
+        request: Request, as_of: str | None = None, queue: str = "all", status: str = "all"
+    ):
+        result = review_queue_view(as_of, queue, status)
         return _render(
             request,
             "research_reviews.html",
-            {"manual": manual_reviews(as_of), "items": items, "cutoff": cutoff},
+            {"reviews": result, "review_queues": _REVIEW_QUEUES, "review_states": _REVIEW_STATES},
         )
 
     @app.get("/research/reviews/{item_id}", dependencies=[RequireSession])
