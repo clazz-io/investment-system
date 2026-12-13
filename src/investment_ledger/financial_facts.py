@@ -154,7 +154,7 @@ def facts(book, p):
     if (
         end.isoformat() > ev["known_at"][:10]
         or p["scope"] != "consolidated"
-        or p["currency"] not in ("CNY", "HKD")
+        or p["currency"] not in ("CNY", "HKD", "USD")
     ):
         raise ValueError("incomparable period, scope or currency")
     values = dict(p.get("values", {}))

@@ -68,7 +68,7 @@ def inspect_store(c):
 
 def originals(c):
     hashes = set()
-    if db._schema_version(c) == "7":
+    if db._schema_version(c) in ("7", "8"):
         for (body,) in c.execute("SELECT body FROM research_versions WHERE kind='evidence'"):
             hashes.add(json.loads(body)["original_sha256"])
     for body, sha in c.execute("SELECT content_markdown,content_sha256 FROM documents"):
@@ -124,9 +124,12 @@ def validate(c):
         report["foreign_keys"]
         or report["integrity"] != "ok"
         or not report["audit"]
-        or db.validate_schema(c)
+        or db.validate_schema(c, expected_version="7" if report["schema"] == "7" else db.SCHEMA_VERSION)
     ):
         raise ValueError("schema, integrity, FK or audit failure")
+    if report["schema"] == "8":
+        from .broker_schema import verify
+        verify(c)
     b = Book(c, datetime.now(timezone.utc))
     if (
         c.execute("SELECT checksum FROM schema_migrations WHERE version=7").fetchone()[0]
@@ -219,8 +222,8 @@ def bundle(source, root, backup, extra=None):
             raise ValueError("research state changed during backup")
         if before["foreign_keys"] or not before["audit"] or before["integrity"] != "ok":
             raise ValueError("snapshot validation failed")
-        if before["schema"] not in ("6", "7"):
-            raise ValueError("expected v6 or v7")
+        if before["schema"] not in ("6", "7", "8"):
+            raise ValueError("expected v6, v7 or v8")
         sha = originals(c)
         dest = archive(c)
         dest.mkdir(mode=0o700)
@@ -239,7 +242,7 @@ def bundle(source, root, backup, extra=None):
                 raise ValueError("missing_or_corrupt_original " + h)
             (dest / h).write_bytes(src.read_bytes())
             original(c, h)
-        result = validate(c) if before["schema"] == "7" else None
+        result = validate(c) if before["schema"] in ("7", "8") else None
         rules = [dict(r) for r in c.execute("SELECT * FROM rule_versions ORDER BY rule_id")]
         manifest = dict(
             schema=before["schema"],
@@ -277,7 +280,7 @@ def restore(root, target, backup):
             raise ValueError("snapshot manifest mismatch")
         for h in originals(c):
             original(c, h)
-        if m["schema"] == "7" and (
+        if m["schema"] in ("7", "8") and (
             m["models"] != [MODEL]
             or m.get("metrics") != [METRIC_DEFINITIONS]
             or m.get("store_id") != m["replay"]["store"]
@@ -292,7 +295,7 @@ def restore(root, target, backup):
             (dest / h).write_bytes(original(c, h).read_bytes())
     backup(snap, target)
     with closing(connect_readonly(target)) as c:
-        if inspect_store(c) != m["inspection"] or m["schema"] == "7" and validate(c) != m["replay"]:
+        if inspect_store(c) != m["inspection"] or m["schema"] in ("7", "8") and validate(c) != m["replay"]:
             raise ValueError("restored data mismatch")
         for h in originals(c):
             original(c, h)

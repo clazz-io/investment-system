@@ -27,6 +27,7 @@ from .industry_profiles import (
     resolve_industry_profile,
 )
 from .importers import import_trades
+from .listing_identity import mainland
 from .models import Lot, PortfolioState, Position
 from .operations import rebuild_actual_state
 from .prices import import_prices
@@ -308,8 +309,11 @@ def _load_state_document(path: Path | str) -> tuple[PortfolioState, bool]:
             lots = (Lot(str(as_of_date), quantity),)
         if sum((lot.quantity for lot in lots), start=Decimal("0")) != quantity:
             raise ValueError(f"position {symbol} lot quantities do not match quantity")
-        positions[str(symbol).zfill(6)] = Position(
-            symbol=str(symbol).zfill(6),
+        normalized = mainland(symbol, 0, item.get("exchange"))
+        if normalized in positions:
+            raise ValueError("duplicate opening position")
+        positions[normalized] = Position(
+            symbol=normalized,
             name=str(item.get("name") or symbol),
             quantity=quantity,
             average_cost=Decimal(str(item["average_cost"])),

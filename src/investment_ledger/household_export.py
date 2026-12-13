@@ -144,7 +144,7 @@ def snapshot(conn, account, alias, day, revision):
     }
 
 
-def export(args):
+def signing_key(path):
     try:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -153,7 +153,7 @@ def export(args):
             raise
         raise ValueError("Signed export requires the investment-ledger[wealth] extra") from None
 
-    secret = Path(args.signing_key)
+    secret = Path(path)
     if (
         secret.is_symlink()
         or not stat.S_ISREG(secret.stat().st_mode)
@@ -164,6 +164,11 @@ def export(args):
     key = serialization.load_pem_private_key(secret.read_bytes(), password=None)
     if not isinstance(key, Ed25519PrivateKey):
         raise ValueError("expected Ed25519 private key")
+    return key
+
+
+def export(args):
+    key = signing_key(args.signing_key)
     with closing(connect_readonly(args.db)) as conn:
         conn.execute("BEGIN")
         body = snapshot(conn, args.account, args.alias, args.as_of, args.revision)

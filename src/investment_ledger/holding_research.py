@@ -41,6 +41,9 @@ def decision_gap(row, cutoff):
 def instrument_key(symbol, exchange):
     aliases = {"SH": "SSE", "SZ": "SZSE", "BJ": "BSE", "HK": "HKEX"}
     market = aliases.get(exchange, exchange)
+    from .listing_identity import AMERICA, normalize_listing
+    if market in AMERICA:
+        return normalize_listing(market, symbol)
     code, dot, suffix = symbol.partition(".")
     if dot and aliases.get(suffix) != market:
         raise ValueError("inconsistent market suffix")

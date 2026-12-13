@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .ids import sha256_bytes, sha256_file, stable_id
+from .listing_identity import require_same_listing, mainland, mainland_exchange
 from .db import account_reference, import_transaction
 
 
@@ -126,21 +127,14 @@ def _parse_datetime(date_value: object, time_value: object, row_no: int) -> str:
     raise ImportValidationError(f"row {row_no}: invalid trade time: {raw_time!r}")
 
 
-def _normalize_symbol(value: object, row_no: int) -> str:
-    raw = _text(value).split(".")[0]
-    if not raw.isdigit():
-        raise ImportValidationError(f"row {row_no}: invalid symbol: {value!r}")
-    return raw.zfill(6)
+def _normalize_symbol(value: object, row_no: int, venue=None) -> str:
+    try:
+        return mainland(value, row_no, venue)
+    except ValueError as exc:
+        raise ImportValidationError(str(exc)) from None
 
 
-def _exchange(symbol: str) -> str:
-    if symbol.startswith(("5", "6", "9")):
-        return "SSE"
-    if symbol.startswith(("0", "1", "2", "3")):
-        return "SZSE"
-    if symbol.startswith(("4", "8")):
-        return "BSE"
-    return "UNKNOWN"
+_exchange = mainland_exchange
 
 
 def _business(value: object, row_no: int) -> tuple[str, int, bool, str]:
@@ -187,7 +181,7 @@ def _normalize_gf(row: Mapping[str, object], row_no: int) -> NormalizedTrade:
     traded_at = _parse_datetime(
         trade_date, _find(row, "time", row_no), row_no
     )
-    symbol = _normalize_symbol(_find(row, "symbol", row_no), row_no)
+    symbol = _normalize_symbol(_find(row, "symbol", row_no), row_no, row.get("市场"))
     name = _text(_find(row, "name", row_no))
     return NormalizedTrade(
         source_row=row_no,
@@ -241,7 +235,7 @@ def _normalize_legacy(row: Mapping[str, object], row_no: int) -> NormalizedTrade
             ) from None
     else:
         traded_at = f"{trade_date}T00:00:00"
-    symbol = _normalize_symbol(row["symbol"], row_no)
+    symbol = _normalize_symbol(row["symbol"], row_no, row.get("exchange"))
     return NormalizedTrade(
         source_row=row_no,
         traded_at=traded_at,
@@ -381,6 +375,7 @@ def import_trades_bytes(
                 ),
             )
             for trade in trades:
+                require_same_listing(conn, trade.symbol)
                 conn.execute(
                     "INSERT INTO instruments(symbol, exchange, name, asset_type) "
                     "VALUES(?, ?, ?, 'equity') "

@@ -151,7 +151,7 @@ def _watch(book, sid):
         identity=m,
         security_id=sid,
         company_id=cid,
-        symbol=m["code"] + "." + {"SSE": "SH", "SZSE": "SZ", "HKEX": "HK", "BSE": "BJ"}[m["exchange"]],
+        symbol=m["code"] + "." + {"SSE": "SH", "SZSE": "SZ", "HKEX": "HK", "BSE": "BJ"}.get(m["exchange"], m["exchange"]),
         applicable_theses=viewpoints(book, cid),
         valuations=list(runs.values()),
         primary_thesis_ref=runs.get("L2", {}).get("data", {}).get("primary_thesis_ref"),

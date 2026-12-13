@@ -1,0 +1,4 @@
+account,kind,currency,cashMinor,debtMinor,financing,exchange,symbol,issuerId,name,shareClass,quantity,price,costMinor,valuedAt,adrRatio,evidence
+broker,cash,CNY,160000,0,separate,,,,,,,,,,,synthetic
+broker,cash,USD,0,0,separate,,,,,,,,,,,synthetic
+broker,position,USD,,,,NASDAQ,AAPL,company-us,合成美股,ORDINARY,0.5,200,9000,2026-01-12T21:00:00Z,,synthetic

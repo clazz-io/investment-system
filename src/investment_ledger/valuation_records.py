@@ -4,6 +4,7 @@ from datetime import datetime
 from decimal import Decimal as D
 
 from .cockpit_history import SHANGHAI
+from .listing_identity import model_gap
 from .company_registry import METRIC_DEFINITIONS, MODEL, listing, mappings, viewpoints
 from .financial_facts import BRIDGE, check_proof, evidence, financial_snapshot
 from .market_sessions import check_sessions, coverage, exchange_zone
@@ -115,6 +116,8 @@ def market_plan(book, p):
     proof = evidence(book, p["evidence_id"])
     ev = check_proof(book, proof)
     listing_info = listing(book, sid, at)
+    if reason := model_gap(listing_info):
+        raise ValueError("unsupported_model: " + reason)
     day = localday(at)
     if (
         not at <= through <= known <= book.at
@@ -244,12 +247,16 @@ def calculate(book, p, *, legacy=False):
         raise ValueError("unsupported_model")
     sid = text(p, "security_id")
     m = listing(book, sid, at)
+    if reason := model_gap(m):
+        raise ValueError("unsupported_model: " + reason)
     cid = m["company_id"]
     snap = financial_snapshot(book, cid, p["period_end"], p["period_type"])
     values = snap["values"]
     if not values:
         raise ValueError("no verified financial facts")
     ccy = snap["currency"]
+    if ccy not in MODEL["currencies"]:
+        raise ValueError("unsupported_model: reporting currency")
     model = book.get("model", "fcff-rolling")
     definition = book.get("metric_definition", "annual")
     if model["data"] != MODEL or definition["data"] != METRIC_DEFINITIONS:
@@ -264,6 +271,8 @@ def calculate(book, p, *, legacy=False):
             if part["economic_rights"] != "equal_ordinary":
                 raise ValueError("unsupported rights")
             identity = listing(book, k, at)
+            if reason := model_gap(identity):
+                raise ValueError("unsupported_model: " + reason)
         except ValueError as e:
             equal_rights = False
             gaps[k] = str(e)

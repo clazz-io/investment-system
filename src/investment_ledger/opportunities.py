@@ -1,24 +1,14 @@
 """Three-year enterprise DCF in reporting currency, compared at a single quote instant."""
 
-import re
 from collections import Counter
 from datetime import date
 from decimal import Decimal
 
 from .app.calendar import utc_instant
 from .grid import number
+from .listing_identity import AMERICA, security
 
 CASES = ("bear", "base", "bull")
-
-
-def security(row):
-    exchange, code = row.get("exchange"), row.get("code")
-    if not isinstance(exchange, str):
-        raise ValueError("exchange must be text")
-    width = {"SSE": 6, "SZSE": 6, "BSE": 6, "HKEX": 5}.get(exchange)
-    if not width or not isinstance(code, str) or not re.fullmatch(r"[0-9]{1,%d}" % width, code):
-        raise ValueError("invalid exchange or security code")
-    return exchange, code.zfill(width)
 
 
 def timestamp(raw):
@@ -116,6 +106,8 @@ def compare(doc):
         )
         result.append(output)
         try:
+            if exchange in AMERICA or row.get("share_class") in {"ETF", "ADR", "ORDINARY"}:
+                raise ValueError("unsupported_model: mainland and H-share equities only")
             if ids[(exchange, code)] > 1:
                 raise ValueError("duplicate security")
             provenance(row, cutoff)

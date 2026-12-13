@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .ids import sha256_bytes, sha256_file, stable_id
+from .listing_identity import require_same_listing, mainland, mainland_exchange
 from .db import account_reference, import_transaction
 
 
@@ -134,11 +135,8 @@ def _date_time(row: Mapping[str, object], row_no: int) -> str:
     raise ValueError(f"row {row_no}: invalid event time")
 
 
-def _symbol(value: object, row_no: int) -> str:
-    raw = _text(value).split(".")[0]
-    if not raw.isdigit():
-        raise ValueError(f"row {row_no}: invalid symbol")
-    return raw.zfill(6)
+def _symbol(value: object, row_no: int, venue=None) -> str:
+    return mainland(value, row_no, venue)
 
 
 def _event_key(row: Mapping[str, object], row_no: int) -> str:
@@ -191,7 +189,7 @@ def _parse_gf_text(text: str, broker: str) -> list[_StatementRow]:
             optional=category in {"stock_dividend", "split", "account_quantity_change"},
         )
         raw_symbol = _first(row, ("证券代码", "股票代码"))
-        symbol = None if _text(raw_symbol) == "" else _symbol(raw_symbol, row_no)
+        symbol = None if _text(raw_symbol) == "" else _symbol(raw_symbol, row_no, row.get("市场"))
         quantity_delta = _decimal(
             _first(row, ("发生数量", "成交数量", "数量")), "quantity", row_no,
             optional=True,
@@ -268,8 +266,10 @@ def _ensure_instrument(
     symbol: str,
     name: str,
 ) -> None:
+    if symbol != _SYNTHETIC_DIVIDEND_SYMBOL:
+        require_same_listing(conn, symbol)
     exchange = "UNKNOWN" if symbol == _SYNTHETIC_DIVIDEND_SYMBOL else (
-        "SH" if symbol.startswith(("5", "6", "9")) else "SZ"
+        {"SSE": "SH", "SZSE": "SZ", "BSE": "BJ"}[mainland_exchange(symbol)]
     )
     instrument_name = "Unallocated dividend" if symbol == _SYNTHETIC_DIVIDEND_SYMBOL else name
     conn.execute(

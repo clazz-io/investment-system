@@ -12,6 +12,7 @@ from types import MappingProxyType
 from typing import Mapping
 
 from .ids import sha256_bytes, stable_id
+from .listing_identity import require_same_listing, mainland
 from .db import account_reference, import_transaction
 from .models import Lot, PortfolioState, Position
 
@@ -78,11 +79,8 @@ def _decimal(value: object, field: str, row_no: int, *, optional: bool = False) 
     return number
 
 
-def _symbol(value: object, row_no: int) -> str:
-    raw = _text(value).split(".")[0]
-    if not raw.isdigit():
-        raise ValueError(f"row {row_no}: invalid symbol")
-    return raw.zfill(6)
+def _symbol(value: object, row_no: int, venue=None) -> str:
+    return mainland(value, row_no, venue)
 
 
 def _market(value: object, row_no: int) -> str:
@@ -117,7 +115,7 @@ def _parse_gf_text(text: str, broker: str) -> list[_Holding]:
         assert market_value is not None
         holdings.append(_Holding(
             source_row=row_no,
-            symbol=_symbol(_field(row, "证券代码", row_no), row_no),
+            symbol=_symbol(_field(row, "证券代码", row_no), row_no, _field(row, "市场", row_no)),
             exchange=_market(_field(row, "市场", row_no), row_no),
             name=_text(_field(row, "证券名称", row_no)),
             available_quantity=_decimal(
@@ -344,6 +342,7 @@ def import_holdings_bytes(
                 record(conn,actor=Actor("holdings-import"),action="holdings_valuation",subject_type="import_batch",
                        subject_id=batch_id, occurred_at=_utc_now(), detail=metadata)
             for holding in holdings:
+                require_same_listing(conn, holding.symbol)
                 conn.execute(
                     "INSERT INTO instruments(symbol, exchange, name, asset_type) VALUES(?, ?, ?, 'equity') "
                     "ON CONFLICT(symbol) DO UPDATE SET exchange = excluded.exchange, name = excluded.name",

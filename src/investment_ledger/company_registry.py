@@ -1,6 +1,7 @@
 """Issuer and listing mapping projections. Economic intervals are half open."""
 
 from .research_store import stamp
+from .listing_identity import AMERICA, class_and_currency
 
 MODEL = dict(
     model="fcff-rolling",
@@ -157,7 +158,7 @@ def identity(book, p):
             code=code,
             valid_from=start,
             valid_to=end,
-            quote_ccy="HKD" if ex == "HKEX" else "CNY",
+            quote_ccy=change.get("quote_ccy", "USD" if ex in AMERICA else "HKD" if ex == "HKEX" else "CNY"),
             share_class=text(change, "share_class"),
             economic_rights=text(change, "economic_rights"),
             proof=proof,
@@ -165,8 +166,7 @@ def identity(book, p):
             reason=text(p, "reason"),
             reassignment_reason=p.get("reassignment_reason"),
         )
-        if d["share_class"] != ("H" if ex == "HKEX" else "A"):
-            raise ValueError("unsupported share class")
+        class_and_currency(ex, d["share_class"], d["quote_ccy"])
         rows[mid or len(rows)] = d
         changed.add(mid)
         plan.append(("security_mapping", mid, d))

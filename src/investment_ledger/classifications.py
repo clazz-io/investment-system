@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .listing_identity import require_same_listing, mainland, mainland_exchange
 from .db import import_transaction
 from .ids import stable_id
 
@@ -25,21 +26,11 @@ FIELDS = (
 )
 
 
-def _symbol(value: object, row_no: int) -> str:
-    raw = "" if value is None else str(value).strip().split(".")[0]
-    if not raw.isdigit():
-        raise ValueError(f"row {row_no}: invalid symbol: {value!r}")
-    return raw.zfill(6)
+def _symbol(value: object, row_no: int, venue=None) -> str:
+    return mainland(value, row_no, venue)
 
 
-def _exchange(symbol: str) -> str:
-    if symbol.startswith(("5", "6", "9")):
-        return "SSE"
-    if symbol.startswith(("0", "1", "2", "3")):
-        return "SZSE"
-    if symbol.startswith(("4", "8")):
-        return "BSE"
-    return "UNKNOWN"
+_exchange = mainland_exchange
 
 
 def import_classifications(conn: sqlite3.Connection, path: Path | str) -> int:
@@ -63,7 +54,7 @@ def import_classifications_bytes(
         normalized = {
             field: (str(row.get(field) or "").strip() or None) for field in FIELDS
         }
-        normalized["symbol"] = _symbol(row.get("symbol"), row_no)
+        normalized["symbol"] = _symbol(row.get("symbol"), row_no, row.get("exchange") or row.get("market"))
         if normalized["valid_from"] is None:
             raise ValueError(f"row {row_no}: valid_from is required")
         if normalized["verification_status"] not in {"verified", "unverified"}:
@@ -79,6 +70,7 @@ def import_classifications_bytes(
     with import_transaction(conn, manage_transaction=manage_transaction):
         for row in parsed:
             symbol = str(row["symbol"])
+            require_same_listing(conn, symbol)
             conn.execute(
                 "INSERT INTO instruments(symbol, exchange, name, asset_type) "
                 "VALUES(?, ?, ?, 'equity') ON CONFLICT(symbol) DO NOTHING",

@@ -97,6 +97,8 @@ class RepositoryTests(unittest.TestCase):
             (root / 'fixture.mobile.json').write_text('{}')
             (root / 'renamed-finance.json').write_text('{"contract":"personal-finance.mobile.v1","net":123}')
             (root / 'renamed-ledger.json').write_text('{"contract":"wealthos.ledger.v1"}')
+            (root / 'signed.json').write_text('{"payload":"synthetic","signature":"synthetic"}')
+            (root / 'valuation.json').write_text('{"contract":"wealthos.investment.v2"}')
             sample = root / 'ios/Cockpit/Resources/Sample.json'
             sample.parent.mkdir(parents=True)
             sample.write_bytes((root / 'renamed.json').read_bytes())
@@ -108,6 +110,8 @@ class RepositoryTests(unittest.TestCase):
             self.assertIn('renamed-finance.json', blocked.stdout)
             self.assertIn('renamed-ledger.json', blocked.stdout)
             self.assertIn('Sample.json', blocked.stdout)
+            self.assertIn('signed.json', blocked.stdout)
+            self.assertIn('valuation.json', blocked.stdout)
 
     def test_publication_guard_reads_index_not_working_copy(self):
         with tempfile.TemporaryDirectory() as temp:

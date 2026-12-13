@@ -1,0 +1,51 @@
+{
+  "demo": true,
+  "producer": "fixture",
+  "scope": "family",
+  "snapshotId": "m2",
+  "revision": "1",
+  "fxVersion": "1",
+  "asOf": "2026-01-13T08:00:00Z",
+  "knownAt": "2026-01-13T08:05:00Z",
+  "statementDate": "2026-01-13",
+  "evidence": "synthetic",
+  "fx": [
+    {
+      "from": "USD",
+      "to": "CNY",
+      "at": "2026-01-13T08:00:00Z",
+      "source": "synthetic",
+      "version": "1",
+      "rate": "7"
+    }
+  ],
+  "accounts": [
+    {
+      "id": "broker",
+      "name": "合成账户",
+      "navFen": "230000",
+      "flowFen": null,
+      "fxEffectFen": null
+    }
+  ],
+  "calendar": [
+    {
+      "exchange": "NASDAQ",
+      "date": "2026-01-12",
+      "close": "2026-01-12T21:00:00Z",
+      "source": "synthetic"
+    },
+    {
+      "exchange": "NASDAQ",
+      "date": "2026-01-13",
+      "close": "2026-01-13T21:00:00Z",
+      "source": "synthetic"
+    },
+    {
+      "exchange": "HKEX",
+      "date": "2026-01-13",
+      "close": "2026-01-13T08:00:00Z",
+      "source": "synthetic"
+    }
+  ]
+}

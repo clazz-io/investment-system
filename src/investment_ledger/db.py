@@ -11,9 +11,9 @@ from .ids import sha256_bytes
 from .locks import exclusive_lock
 
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 
-LEGACY_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4", "5", "6"})
+LEGACY_SCHEMA_VERSIONS = frozenset({"1", "2", "3", "4", "5", "6", "7"})
 _LOCK_TIMEOUT_SECONDS = 30.0
 
 REQUIRED_TABLES = {
@@ -1147,6 +1147,7 @@ def _migration_steps() -> tuple[dict[str, object], ...]:
     stamp) atomically so an interrupted migration retries safely."""
 
     from . import research_schema as v7
+    from . import broker_schema as v8
 
     def backfill_account_refs(conn: sqlite3.Connection) -> None:
         for row in conn.execute(
@@ -1203,6 +1204,15 @@ def _migration_steps() -> tuple[dict[str, object], ...]:
             extra_ddl=v7.TRIGGERS,
             post=v7.migrate,
             checksum=v7.checksum,
+        ),
+        dict(
+            version=8,
+            description="immutable native-currency broker statements",
+            statements=v8.DDL,
+            columns=(),
+            extra_ddl=v8.TRIGGERS,
+            post=None,
+            checksum=v8.checksum,
         ),
     )
 
@@ -1495,7 +1505,7 @@ def _legacy_migration_guard(conn: sqlite3.Connection, originals: Path | None = N
                 / "backups"
                 / f"pre-v{pending}-{database_path.stem}-{stamp}.sqlite3"
             )
-            if pending == 7 and _schema_version(conn) == "6":
+            if (pending, _schema_version(conn)) in {(7, "6"), (8, "7")}:
                 from .research_recovery import bundle, inspect_store
 
                 before = inspect_store(conn)
@@ -1517,7 +1527,7 @@ def _legacy_migration_guard(conn: sqlite3.Connection, originals: Path | None = N
         yield
 
 
-def validate_schema(conn: sqlite3.Connection) -> list[str]:
+def validate_schema(conn: sqlite3.Connection, *, expected_version: str = SCHEMA_VERSION) -> list[str]:
     problems: list[str] = []
     tables = {
         row["name"]
@@ -1534,12 +1544,18 @@ def validate_schema(conn: sqlite3.Connection) -> list[str]:
         ).fetchone()
         if row is None:
             problems.append("missing schema_version")
-        elif row["value"] != SCHEMA_VERSION:
+        elif row["value"] != expected_version:
             problems.append(
-                f"unsupported schema_version: {row['value']} (expected {SCHEMA_VERSION})"
+                f"unsupported schema_version: {row['value']} (expected {expected_version})"
             )
     if not problems:
         from .research_schema import structural
 
         problems.extend(structural(conn))
+        if expected_version == "8":
+            from .broker_schema import validate
+            try:
+                validate(conn)
+            except (ValueError, sqlite3.DatabaseError):
+                problems.append("v8 broker schema mismatch")
     return problems

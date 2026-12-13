@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from .listing_identity import require_same_listing, mainland, mainland_exchange
 from .db import import_transaction
 
 
@@ -45,24 +46,11 @@ def _date(value: object, row_no: int) -> str:
     raise ValueError(f"row {row_no}: invalid date: {raw!r}")
 
 
-def _symbol(value: object, row_no: int) -> str:
-    raw = "" if value is None else str(value).strip()
-    if raw.startswith(("sh", "sz", "bj")):
-        raw = raw[2:]
-    raw = raw.split(".")[0]
-    if not raw.isdigit():
-        raise ValueError(f"row {row_no}: invalid symbol: {value!r}")
-    return raw.zfill(6)
+def _symbol(value: object, row_no: int, venue=None) -> str:
+    return mainland(value, row_no, venue)
 
 
-def _exchange(symbol: str) -> str:
-    if symbol.startswith(("5", "6", "9")):
-        return "SSE"
-    if symbol.startswith(("0", "1", "2", "3")):
-        return "SZSE"
-    if symbol.startswith(("4", "8")):
-        return "BSE"
-    return "UNKNOWN"
+_exchange = mainland_exchange
 
 
 def import_prices(conn: sqlite3.Connection, path: Path | str) -> int:
@@ -84,10 +72,15 @@ def import_prices_bytes(
     if reader.fieldnames is None or not required.issubset(reader.fieldnames):
         missing = sorted(required - set(reader.fieldnames or []))
         raise ValueError(f"price CSV missing columns: {', '.join(missing)}")
+    if len(set(reader.fieldnames)) != len(reader.fieldnames):
+        raise ValueError("duplicate price columns")
     ingested_at = known_at or _utc_now()
     with import_transaction(conn, manage_transaction=manage_transaction):
         for row_no, row in enumerate(reader, start=2):
-            symbol = _symbol(row.get("symbol"), row_no)
+            symbol = _symbol(row.get("symbol"), row_no, row.get("exchange") or row.get("market"))
+            if row.get("market"):
+                _symbol(row.get("symbol"), row_no, row["market"])
+            require_same_listing(conn, symbol)
             trade_date = _date(row.get("date"), row_no)
             source = str(row.get("source") or source_name).strip()
             adjustment = str(row.get("adjustment") or "").strip()
@@ -144,7 +137,7 @@ def forward_metrics(
         raise ValueError("horizon must be positive")
     if entry_price <= 0:
         raise ValueError("entry_price must be positive")
-    normalized_symbol = symbol.zfill(6)
+    normalized_symbol = mainland(symbol, 0)
     adjustment = _preferred_adjustment(conn, normalized_symbol)
     if adjustment is None:
         return ForwardMetrics("missing", 0, None, None, None)

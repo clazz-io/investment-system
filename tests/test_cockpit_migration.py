@@ -23,7 +23,7 @@ class Upgrade(TestCase):
     def test_empty_upgrade(self):
         c, p = self.legacy()
         db.initialize(c)
-        self.assertEqual("7", db._schema_version(c))
+        self.assertEqual("8", db._schema_version(c))
         self.assertFalse(db.validate_schema(c))
         self.assertEqual(1, len(list(p.parent.glob("backups/pre-v7*sqlite3"))))
 

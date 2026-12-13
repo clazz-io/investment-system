@@ -17,6 +17,7 @@ from typing import Mapping, Sequence
 from .app.calendar import latest_completed_daily_bar_date, register_utc_clock, utc_instant
 from .cockpit_history import end_of_day
 from .db import import_transaction
+from .listing_identity import mainland, mainland_exchange, require_same_listing
 from .decisions import record_evidence_snapshot
 from .ids import sha256_bytes, stable_id
 
@@ -671,10 +672,11 @@ def register_sectors(
             )
         for item in members:
             sector_id = str(item.get("sector_id") or "").strip()
-            symbol = str(item.get("symbol") or "").strip().zfill(6)
-            if not sector_id or not symbol.isdigit():
+            symbol = mainland(item.get("symbol"), 0, item.get("exchange"))
+            if not sector_id:
                 raise ValueError("member rows need sector_id and a numeric symbol")
-            exchange = "SSE" if symbol.startswith(("5", "6", "9")) else "SZSE" if symbol.startswith(("0", "1", "2", "3")) else "BSE" if symbol.startswith(("4", "8")) else "UNKNOWN"
+            exchange = mainland_exchange(symbol)
+            require_same_listing(conn, symbol)
             conn.execute(
                 "INSERT INTO instruments(symbol, exchange, name, asset_type) "
                 "VALUES(?, ?, ?, 'equity') ON CONFLICT(symbol) DO NOTHING",

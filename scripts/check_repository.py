@@ -70,6 +70,11 @@ def main():
             if (name != 'ios/Cockpit/Resources/Ledger.json'
                     or hashlib.sha256(content.encode()).hexdigest() != LEDGER_SHA256):
                 issues.append((name, 'private WealthOS ledger in staged content'))
+        if content.lstrip().startswith('{') and (
+            'wealthos.investment.v2' in content or 'wealthos.wealth.v1' in content or
+            ('"payload"' in content and '"signature"' in content)
+        ):
+            issues.append((name, 'broker or consolidated snapshot in staged content'))
         if LOCAL_PATH.search(content):
             issues.append((name, 'machine-local path is in staged content'))
         if any(pattern.search(content) for pattern in SECRET_PATTERNS):
