@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% block title %}研究工作台 · 投资账本{% endblock %}
+{% block content %}
+{% macro hidden(name,value) %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endmacro %}
+{% macro field(k,label,value='',required=true,type='text') -%}
+<label>{{ label }}<input name="{{ k }}" type="{{ type }}" value="{{ value }}" {% if required %}required{% endif %}></label>
+{%- endmacro %}
+{% macro pick(k,label,options,chosen='') -%}
+<label>{{ label }}<select name="{{ k }}" required><option value="">请选择</option>
+{% for key,caption in options.items() %}<option value="{{ key }}"{% if chosen==key %} selected{% endif %}>{{ caption }}</option>{% endfor %}</select></label>
+{%- endmacro %}
+{% macro evidence() %}
+<label>已核验原件<select name="evidence_id" required><option value="">选择依据</option>
+{% for r in witnesses %}<option value="{{ r.ref.object_id }}">{{ r.data.source }} · {{ r.data.locator }} · v{{ r.ref.version }} · {{ r.data.original_sha256[:10] }}</option>{% endfor %}</select></label>
+{% endmacro %}
+{% macro editor(action) %}
+<form class="entry" action="/research/workbench/preview" method="post"{% if action=='evidence-import' %} enctype="multipart/form-data"{% endif %}>
+{{ hidden('csrf',request.cookies.get('ledger_csrf','')) }}{{ hidden('action',action) }}{{ hidden('security',security) }}
+{{ caller() }}<button type="submit">预览 · {{ actions[action] }}</button></form>
+{% endmacro %}
+<div class="workbench">
+<div class="research-header"><h1>研究工作台</h1><span class="badge">本机私人模式</span></div>
+{% if error %}
+<section class="card"><h2>未保存</h2><p role="alert">{{ error }}</p><p>请返回核对所选对象、证据版本与时间。</p><a href="/research/workbench">重新打开工作台</a></section>
+{% elif receipt %}
+<section class="card"><h2>已保存 · {{ actions[action] }}</h2>
+<p>{{ receipt.recorded_at|local_instant }} · 版本 {{ receipt.ref.version }} · <code>{{ receipt.ref.object_id }}</code></p>
+<a href="/research/workbench?security={{ security|urlencode }}&amp;account={{ account|urlencode }}">继续处理</a>
+{% if security %} · <a href="/research/companies/{{ security|urlencode }}">查看公司与历史</a>{% endif %}
+ · <a href="/{% if account %}?account={{ account|urlencode }}{% endif %}">回到今日</a></section>
+{% elif ticket %}
+{% include "workbench_preview.html" %}
+{% else %}
+<p class="muted">先预览影响，再确认一个操作。变更以新记录保存，可从公司详情查看历史。时间使用带时区的完整时间戳，例如 2026-01-05T16:00:00+08:00。</p>
+<form class="card cockpit-tools" action="/research/workbench">
+<label>研究对象<select name="security"><option value="">先处理原件或账户</option>
+{% for m in directory %}<option value="{{ m.security_id }}" {% if m.security_id==security %}selected{% endif %}>{{ m.exchange }} {{ m.code }} · {{ m.share_class }}</option>{% endfor %}</select></label>
+<button>打开</button>{% if security %}<a href="/research/companies/{{ security|urlencode }}">公司详情与历史</a>{% endif %}</form>
+<details class="card" {% if not selected and not account %}open{% endif %}><summary>01　原件登记</summary>
+{% call editor("evidence-import") %}
+<p>上传文件仅用于归档和摘要比对。确认登记后请另行核验。仅知道发布日期时，按次日零点确定最早可用时间。</p>
+<label>原件 · 最大 32 MiB<input type="file" name="original" required></label>
+{{ field("source","来源或原文网址") }}{{ field("locator","页码与表格位置") }}
+{{ field("published_on","发布日期（与准确时间二选一）","",false,"date") }}
+{{ field("published_at","准确发布时间（含时区）","",false) }}
+{% endcall %}</details>
+<details class="card"><summary>02　核验证据与数据 · {{ subjects|length }} 项</summary>
+<p>原件与事实分开确认。请先读原文，核对口径和版本后决定。拒绝或撤销会影响依赖结果。</p>
+{% for r in subjects %}{% set ref=r.ref %}{% set x=r.data %}
+<details class="run"><summary>{{ {'evidence':'原件','facts':'财务','market':'行情'}[ref.object_type] }} · {{ r.status|cockpit_label }} · {{ x.source or x.period_end or x.quote_at }} · v{{ ref.version }} · {{ x.locator or x.price_locator }}</summary>
+{% include "workbench_subject.html" %}
+{% call editor("verify") %}
+{{ hidden('kind',ref.object_type) }}{{ hidden('id',ref.object_id) }}{{ hidden('version',ref.version) }}
+{{ pick('outcome','核验结论',{'verified':'确认已核验','rejected':'拒绝','revoked':'撤销','conflict':'标记冲突'}) }}{{ field('reason','原文依据与理由') }}
+{% endcall %}</details>
+{% else %}<p>尚无可核验资料。</p>{% endfor %}</details>
+{% if selected %}
+<details class="card"><summary>03　财务事实与行情 · {{ selected.exchange }} {{ selected.code }}</summary>
+{% call editor('facts-import') %}
+<h3>年度合并财务事实</h3><p>留空代表未知，零必须明确填入。修订时完整录入该组数据。期间加权股数按股填写。</p>
+<label>数据系列<select name="facts_id"><option value="">新增独立记录</option>{% for row in facts if row.data.period_type=='annual' %}<option value="{{ row.ref.object_id }}">修订 {{ row.data.period_end }} · {{ row.data.locator }} · v{{ row.ref.version }}</option>{% endfor %}</select></label>
+{{ evidence() }}{{ field('locator','事实定位') }}{{ field('period_start','起始日','',true,'date') }}{{ field('period_end','截止日','',true,'date') }}
+{{ pick('currency','币种',{'CNY':'人民币','HKD':'港币'}) }}{{ pick('multiplier','金额单位',{'1':'元','1000':'千元','10000':'万元','1000000':'百万元','100000000':'亿元'}) }}
+{{ field('accounting_standard','会计准则') }}{{ field('revision_basis','重述口径') }}
+{{ pick('policy','利息支付分类',{'operating':'经营现金流','financing':'融资现金流'}) }}
+{% for k in metrics %}{{ field(k,k|cockpit_label,'',false) }}{% endfor %}
+{% endcall %}
+{% call editor('market-import') %}
+<h3>收盘证据</h3><p>收盘价使用未复权原币。每个市场分别核对日历。股数须为当前在外股份。</p>
+<label>行情系列<select name="market_id"><option value="">新增收盘记录</option>{% for r in markets %}<option value="{{ r.ref.object_id }}">修订 {{ r.data.quote_at }} · v{{ r.ref.version }}</option>{% endfor %}</select></label>
+{{ evidence() }}{{ field('price','收盘价 · '+selected.quote_ccy) }}{{ field('quote_at','收盘时间') }}{{ field('coverage_until','可证明的覆盖截止') }}
+{{ pick('session','时段',{'full':'正常交易日','half':'港股半日市'}) }}
+{% for k,label in [('calendar_version','日历版本'),('calendar_locator','日历定位'),('price_locator','价格定位'),('share_locator','股数定位'),('action_locator','公司行动定位')] %}{{ field(k,label) }}{% endfor %}
+{% for m in shares %}{{ field('shares_'+m.security_id,m.exchange+' '+m.code+' 在外股数','',false) }}{% endfor %}
+{{ field('rate','汇率 · 每 1 元人民币兑港元','',false) }}{{ field('rate_at','汇率时点','',false) }}{{ field('fx_locator','汇率定位','',false) }}
+<label><input type="checkbox" name="checked" value="yes" required>已核对股权、公司行动，确认未停牌且无潜在稀释</label>
+{% endcall %}</details>
+{% include "workbench_thesis.html" %}
+<details class="card" {% if run_id %}open{% endif %}><summary>06　估值与审核</summary>
+{% if valuation.get("unavailable") %}<p role="alert">{{ valuation.unavailable }}</p>{% else %}
+{% call editor("valuation-run") %}{{ hidden("run_id", run_id) }}
+{% include "valuation_form.html" %}{% endcall %}{% endif %}
+{% if run_id %}
+{% call editor("valuation-review") %}<h3>仅更新所选旧估值的审核意见</h3>
+{{ hidden('run_id',run_id) }}<code>{{ run_id }}</code>
+{{ pick("outcome","审核结论",{'reviewed':'通过','rejected':'拒绝','withdrawn':'撤回'}) }}{{ field("note","审核理由") }}
+{% endcall %}{% endif %}</details>
+{% else %}<p>选择已核验证券后可录入财务、核对假设、处理反例和保存估值。新证券身份请先通过本机 CLI 核验。</p>{% endif %}
+<details class="card" {% if account %}open{% endif %}><summary>07　保存持仓复核</summary>
+{% call editor("holding-review") %}<p>冻结当前可见持仓、已选主逻辑、已核验估值与缺口。不会写入交易、决策或风险规则。</p>
+<label>账户<select name="account" required><option value="">请选择</option>{% for a in accounts %}<option value="{{ a }}" {% if a==account %}selected{% endif %}>{{ a }}</option>{% endfor %}</select></label>
+{% endcall %}</details>
+{% endif %}</div>
+{% endblock %}

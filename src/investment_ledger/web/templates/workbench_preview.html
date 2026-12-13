@@ -1,0 +1,39 @@
+<section class="card research-detail">
+<h2>{{ actions[action] }} · 确认前预览</h2>
+<p>尚未写入。请核对所选对象、版本、原文与变更内容。当前会话内 15 分钟有效。</p>
+{% set result=plan.computed_result %}
+{% if primary %}<p>逻辑 · {{ primary.data.headline }} · v{{ primary.ref.version }} · {{ primary.data.status|cockpit_label }}</p>{% endif %}
+{% if witness %}<p>依据 · {{ witness.data.source }} · {{ witness.data.locator }} · <a href="/research/sources/{{ witness.ref.object_id|urlencode }}/{{ witness.ref.version }}">原件 v{{ witness.ref.version }}</a></p>{% endif %}
+{% if subject %}{% set ref=subject.ref %}{% set x=subject.data %}
+<h3>{{ x.source or x.period_end or x.quote_at }} · {{ x.locator or x.price_locator }} · 核验前为{{ subject.status|cockpit_label }}</h3>
+{% include "workbench_subject.html" %}
+{% if ref.object_type=='market' %}{% for sid,v in x.class_shares.items() %}<p>{{ sid }} · {{ v }} 股</p>{% endfor %}{% endif %}
+{% endif %}
+{% if action=='valuation-run' %}
+<p>{{ plan.input_manifest.identity.exchange }} {{ plan.input_manifest.identity.code }} · {{ plan.input_manifest.analysis_level }} · {{ plan.candidate_snapshots.financial.content.period_end }} · 计量 {{ plan.input_manifest.valuation_at }} · 截止 {{ plan.input_manifest.as_of }}</p>
+{% if result.blocked %}<p class="error">{{ result.blocked|cockpit_label }}</p>{% endif %}
+<dl class="metrics">{% for key,m in plan.metric_status.items() if not key.endswith('.sensitivity') %}
+<div><dt>{{ key|cockpit_label }} · {{ '可用' if m.usable else '需核对' }}</dt><dd>{{ m.value|display_number }} {{ m.limitations|map('cockpit_label')|join(' · ') }}</dd></div>
+{% endfor %}</dl>
+{% elif action=='holding-review' %}
+<p>{{ result.account_ref }} · 快照 {{ result.snapshot_date or '未知' }} · 净值 {{ result.nav|display_number }} · {{ result.risk_status|cockpit_label }}</p>
+<p>{{ result.limitations|map('cockpit_label')|join(' · ') }}</p>
+{% for p in result.positions %}<p>{{ p.symbol }} · 数量 {{ p.quantity }} · 权重 {{ p.weight|display_number }} · {{ p.limitations|map('cockpit_label')|join(' · ') }}</p>{% endfor %}
+{% elif action=='feedback' %}<p>{{ result.outcome|cockpit_label }} · {{ result.note }}{% if result.result_version %} · 将追加逻辑 v{{ result.result_version }}{% endif %}</p>
+{% elif action=='facts-import' %}<p>合并口径 · {{ result.currency }} · 折算至元，股数按股</p>
+{% for k,v in result['values'].items() %}<span>{{ k|cockpit_label }} {{ v }}　</span>{% endfor %}
+{% elif action=='verify' %}<p>{{ result.subject_ref.object_type }} · v{{ result.subject_ref.version }} · {{ result.outcome|cockpit_label }} · {{ result.reason }}</p>
+{% elif sha %}<p>原件 SHA-256　<code>{{ sha }}</code> · 另需人工核验</p>
+{% endif %}
+{% if impact %}<h3>需留意的已保存估值</h3><p>列出引用该原件的记录，或同公司可能受影响的当前估值。实际状态将在保存后按证据逐项核对。</p>
+{% for code,level,at in impact %}<p>{{ code }} · {{ level }} · {{ at|local_instant }}</p>{% endfor %}{% endif %}
+{% if action=="thesis-import" %}<p>本次逻辑共 {{ result.hypotheses|length }} 条假设、{{ result.sources|length }} 条引用。人工判断 · {{ result.status|cockpit_label }}</p>{% endif %}
+<details open><summary>核对本次填写内容</summary>
+<dl class="metrics">{% for k,v in form.items() if v and k!='action' %}<div><dt>{{ k|cockpit_label }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl></details>
+<small>确认摘要　<code>{{ plan.confirmation_digest }}</code></small>
+{% if not result.blocked %}
+<form action="/research/workbench/confirm" method="post">
+{{ hidden('csrf',request.cookies.get('ledger_csrf','')) }}{{ hidden('ticket',ticket) }}{{ hidden('digest',plan.confirmation_digest) }}
+<button type="submit">确认保存 · {{ actions[action] }}</button></form>
+{% endif %}
+<p><a href="/research/workbench?security={{ form.security|default('')|urlencode }}&amp;account={{ form.account|default('')|urlencode }}">放弃本次预览，返回工作台</a></p></section>

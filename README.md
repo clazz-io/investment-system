@@ -5,7 +5,7 @@
 
 ## 基本面研究
 
-**投资驾驶舱 R0 / R1** 以公司档案串联研究池、证据、逻辑、已审核估值和持仓复核。先在新目录运行 [A/H 双库合成演练](docs/cli.md#r1-本机演练)，用本机只读 Web 阅读结果。旧库启用前先看 [v7 备份与恢复](docs/local-data.md#v7-完整恢复演练)。[架构纲领](docs/architecture-charter.md) · [开发设计](docs/core-loop-development-design.md) · [实现与验收状态](docs/research-verification.md#r0r1-交付矩阵)
+**投资驾驶舱 R1.1** 以公司档案串联研究池、证据、逻辑、已审核估值和持仓复核。先在新目录运行 [A/H 双库合成演练](docs/cli.md#r1-本机演练)，用本机只读 Web 阅读结果。今日页按持仓公司列出反例和待复核项，公司页可查看经营假设、原件和版本变化。需要保存研究时单独开启[本机研究工作台](docs/cli.md#r11-本机研究工作台)。[R1.1 验收记录](docs/acceptance/R1.1.md)覆盖两项估值修复及六个工作包。旧库启用前先看 [v7 备份与恢复](docs/local-data.md#v7-完整恢复演练)。[架构纲领](docs/architecture-charter.md) · [开发设计](docs/core-loop-development-design.md) · [实现与验收状态](docs/research-verification.md#r0r1-交付矩阵)
 
 公司研究工作流覆盖研究池版本管理、三年估值比较、持仓复核和公告复核。进入本机「产业研究」查看公司队列及复核事项，或按 [M1–M4 命令说明](docs/cli.md#公司研究工作流)操作。[合成输入](examples/synthetic/research)可用于独立测试库。
 
@@ -95,8 +95,7 @@ ledger web --db data/private/ledger.sqlite3 --host 127.0.0.1 --port 8787
 - 不包含实时行情抓取、券商自动下单、自动估值。文档提及的外部夜报/DSA/AI skill 不是仓库运行依赖，未随仓库提供。
 - 通过软件测试不等于策略有效。缺期初状态、行情或决策证据时必须保留 `incomplete`、`unverified`、`not comparable`，不能填造绩效。
 - 本仓库不会自动推进旧账本的日期、补齐历史交易或证明投资体系已经盈利。
-- Web 写操作（上传导入、股票池冻结、决策台）按 [Web 端设计](docs/web-design.md) 的
-  M2–M4 里程碑推进；缺口基线见 [设计审查](docs/design-review.md)。
+- 本机研究工作台只办理人工研究和复核。账本导入、股票池冻结及决策写入仍使用已有命令。参见 [Web 端设计](docs/web-design.md) 和 [设计审查](docs/design-review.md)。
 - 已实现（决策支持 P0，schema v4）：板块状态机（六状态/五维分数/连续确认/防抖降级，
   直接实现板块状态判定协议）、板块证据卡（`analysis_sector_states` +
   `decision_snapshots` 的 sector 证据）、推理运行（`analysis_inference_runs` 带

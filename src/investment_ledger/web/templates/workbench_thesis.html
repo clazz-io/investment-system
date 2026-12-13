@@ -1,0 +1,47 @@
+<details class="card" {% if old %}open{% endif %}><summary>04　投资逻辑与经营假设</summary>
+<p><a href="?security={{ security|urlencode }}">新建逻辑</a>　选择原假设可修订该逻辑。修订时保留已有证据，所选同一原件的方向以本次为准。其他假设保留原引用。</p>
+{% for tid,r in theses.items() %}<p>{{ r.data.headline }} · v{{ r.ref.version }}
+{% for h in r.data.hypotheses %}<a href="?security={{ security|urlencode }}&amp;thesis_id={{ tid|urlencode }}&amp;hypothesis={{ h.key|urlencode }}">修订 {{ h.claim }}</a>　{% endfor %}</p>{% endfor %}
+{% set t=old.data if old else {} %}{% set h=hypothesis %}
+{% call editor('thesis-import') %}
+<h3>{{ '新版本 · 原 v' ~ old.ref.version if old else '新建投资逻辑' }}</h3>
+{% if old %}{{ hidden('thesis_id',thesis_id) }}{{ hidden('base_version',old.ref.version) }}{{ hidden('key',h.key) }}{% endif %}
+{{ field('headline','投资主张',t.headline) }}{{ field('horizon_months','持有假设（月）',t.horizon_months,true,'number') }}
+{{ field('drivers','核心驱动',t.drivers) }}{{ field('risks','主要风险',t.risks) }}
+{{ field('claim','经营假设',h.claim) }}{{ field('falsifier','证伪条件',h.falsifier) }}
+{{ pick('materiality','重要性',{'high':'高','medium':'中','low':'低'},h.materiality) }}
+<label>量化观察项<select name="metric_id"><option value="">定性跟踪</option>
+{% for k in ['gross_margin','cash_after_capex','fcfe'] %}<option value="{{ k }}" {% if h.metric_id==k %}selected{% endif %}>年度合并 · {{ k|cockpit_label }}</option>{% endfor %}</select></label>
+{% for key,label,options in [('operator','关注条件',{'lt':'低于','le':'不高于','gt':'高于','ge':'不低于'}),('currency','金额币种',{'CNY':'人民币','HKD':'港币'}),('review_cadence','核对频率',{'annual':'年度','semiannual':'半年度','quarterly':'季度'})] %}
+<label>{{ label }}<select name="{{ key }}"><option value="">未选</option>{% for value,name in options.items() %}<option value="{{ value }}" {% if h.get(key)==value %}selected{% endif %}>{{ name }}</option>{% endfor %}</select></label>
+{% endfor %}
+{{ field('threshold','阈值（比率填小数，金额填元）',h.threshold,false) }}
+<p>预期区间可留空。上下限均按阈值单位填写，区间内含边界。历史对照仅供人工核对。</p>
+{{ field('expected_low','预期下限',h.expected_low,false) }}{{ field('expected_high','预期上限',h.expected_high,false) }}
+{% if old %}<label><input type="checkbox" name="replace_sources" value="yes">本次仅保留新选原件，移除该假设的其他引用</label>{% endif %}
+{{ field('confirmation_count','连续期数',h.confirmation_count,false,'number') }}
+{{ evidence() }}{{ pick('stance','证据方向',{'support':'支持','challenge':'反例','uncertain':'不确定'}) }}
+{{ pick('status','人工判断',{'draft':'草稿','active_unverified':'待核验','supported':'有证据支持','challenged':'受挑战','falsified':'已证伪','closed':'关闭'}) }}
+{{ field('review_due','下次复核日',t.review_due,true,'date') }}{{ field('reason','判断依据') }}
+{% if old and t.status in ('closed','falsified') %}{{ field('reopen_reason','重启原因') }}{% endif %}
+{% endcall %}</details>
+<details class="card"><summary>05　发起复核与反馈 · {{ items|length }} 张人工卡</summary>
+{% if theses %}
+{% call editor('review-open') %}<h3>关联新证据</h3>
+<label>待核逻辑<select name="thesis_id" required><option value="">请选择</option>{% for tid,t in theses.items() %}<option value="{{ tid }}">{{ t.data.headline }} · v{{ t.ref.version }}</option>{% endfor %}</select></label>
+{{ evidence() }}{{ field('locator','本次原文定位') }}{{ field('reason','需要核对的变化') }}
+{% endcall %}
+{% else %}<p>先保存一条公司逻辑。</p>{% endif %}
+{% for i in items|reverse %}{% set proof=i.data.proof.subject_ref %}
+{% call editor('feedback') %}
+<h3>{{ i.head.data.headline }} · {{ i.previous.data.outcome|cockpit_label if i.previous else '待处理' }}</h3>
+<p>{{ i.data.reason }} · <a href="/research/sources/{{ proof.object_id|urlencode }}/{{ proof.version }}">查看原件 {{ i.data.locator }}</a> · 原逻辑 v{{ i.data.base.version }}，当前 v{{ i.head.ref.version }}</p>
+{{ hidden('item_id',i.ref.object_id) }}{{ hidden('base_version',i.head.ref.version) }}
+{{ hidden('previous_version',i.previous.ref.version if i.previous else 0) }}
+<label>关联假设<select name="key">{% for h in i.head.data.hypotheses %}<option value="{{ h.key }}">{{ h.claim }}</option>{% endfor %}</select></label>
+{{ pick('outcome','本次决定',{'needs_followup':'继续跟踪','insufficient_evidence':'证据不足','irrelevant':'无关','confirmed_support':'确认支持并更新逻辑','confirmed_challenge':'确认反例并更新逻辑','correction':'修正前次决定并更新逻辑'}) }}
+<label>仅更正时填写<select name="corrected_status"><option value="">未选</option><option value="supported">支持</option><option value="challenged">受挑战</option><option value="falsified">证伪</option></select></label>
+{{ field('note','反馈理由') }}{{ field('review_due','更新逻辑时的下次复核日',i.head.data.review_due,false,'date') }}
+{% if i.data.base!=i.head.ref %}{{ field('rebase_reason','改用当前逻辑版本的理由') }}{% endif %}
+{% if i.head.data.status in ('closed','falsified') %}{{ field('reopen_reason','重启时的理由','',false) }}{% endif %}
+{% endcall %}{% endfor %}</details>

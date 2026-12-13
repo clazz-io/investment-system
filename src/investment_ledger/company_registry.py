@@ -69,6 +69,9 @@ def check_metric(h, contract, scope):
     ):
         raise ValueError("incomparable hypothesis metric")
     amount(h["threshold"])
+    if "expected_low" in h or "expected_high" in h:
+        if amount(h.get("expected_low")) > amount(h.get("expected_high")):
+            raise ValueError("invalid expected range")
 
 
 def mappings(book, at, provisional=False):
@@ -273,7 +276,8 @@ def thesis_plan(book, p):
     keys = set()
     definition = None
     for h in p["hypotheses"]:
-        if {"metric_id", "threshold", "operator", "threshold_unit", "confirmation_count"} & h.keys():
+        if {"metric_id", "threshold", "operator", "threshold_unit", "confirmation_count",
+            "expected_low", "expected_high"} & h.keys():
             definition = book.get("metric_definition", "annual")
             if (
                 definition["data"] != METRIC_DEFINITIONS

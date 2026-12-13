@@ -13,6 +13,7 @@ from ...valuation_dependencies import metric_status
 from ..calendar import register_utc_clock
 from . import portfolios
 from .health import _reference_trading_day
+from .research_view import portfolio_history, read_view, today_summary
 
 
 def filings(book):
@@ -76,8 +77,18 @@ def filing_check(book, document_id):
 
 
 def valuation_rows(book, cid=None):
+    return _project_runs(book, book.rows("run", cid))
+
+
+def _current_runs(book, cid, sid):
+    if cid not in book.issuer_runs:
+        book.issuer_runs[cid] = _project_runs(book, book.latest_runs(cid))
+    return {r["data"]["analysis_level"]: r for r in book.issuer_runs[cid] if r["data"]["security_id"] == sid}
+
+
+def _project_runs(book, runs):
     rows = []
-    for row in book.rows("run", cid):
+    for row in runs:
         data = row["data"]
         approval = book.get("approval", row["ref"]["object_id"])
         snapshots = {k: book.exact(v)["data"] for k, v in data["snapshots"].items()}
@@ -100,6 +111,9 @@ def valuation_rows(book, cid=None):
 
 
 def company(book, sid):
+    from .company_review import company_review
+
+    book = read_view(book)
     m = next((m for m in mappings(book, book.at, True) if m["security_id"] == sid), None)
     if not m:
         raise ValueError("unknown or revoked listing")
@@ -109,7 +123,7 @@ def company(book, sid):
         status = "verified"
     except ValueError:
         status = "unverified"
-    history = book.rows("facts", cid, True)
+    history = [dict(r) for r in book.rows("facts", cid, True)]
     for row in history:
         row["verification"], row["verification_ref"] = book.decision(row["ref"])
     theses = viewpoints(book, cid, history=True)
@@ -118,7 +132,7 @@ def company(book, sid):
         r["object_id"] for r in refs([history, theses, items, m]) if r["object_type"] == "evidence"
     }
     history.sort(key=lambda r: r["recorded_at"])
-    return dict(
+    profile = dict(
         as_of=book.at,
         company_id=cid,
         profile=book.get("company", cid),
@@ -137,9 +151,12 @@ def company(book, sid):
             if r["ref"]["object_id"] in evidence_ids
         ],
     )
+    profile["review"] = company_review(book, profile)
+    return profile
 
 
-def opportunities(book, query="", unique=False, order="pool", page=1):
+def opportunities(book, query="", unique=False, order="pool", page=1, *, first=None):
+    book = read_view(book)
     if not 1 <= page <= 10000 or order not in ("pool", "industry", "date", "pe"):
         raise ValueError("invalid list filter")
     cards = queue(book.conn, datetime.fromisoformat(book.at))
@@ -172,11 +189,7 @@ def opportunities(book, query="", unique=False, order="pool", page=1):
         views = viewpoints(book, cid) if cid else []
         if any(r["issues"] for r in views if not r["excluded"]):
             issues.append("thesis_review_required")
-        runs = [r for r in valuation_rows(book, cid) if r["data"]["security_id"] == sid] if cid else []
-        latest = {}
-        for r in runs:
-            if not r["data"]["historical"]:
-                latest[r["data"]["analysis_level"]] = r
+        latest = _current_runs(book, cid, sid) if cid else {}
         valid = [r for r in latest.values() if any(v["usable"] for v in r["metric_status"].values())]
         if not valid:
             issues.append("no_current_valuation")
@@ -198,6 +211,8 @@ def opportunities(book, query="", unique=False, order="pool", page=1):
                 valuation_at=max((r["data"]["valuation_at"] for r in valid), default=""),
             )
         )
+        if first is not None and len(result) >= first:
+            break
     if order == "industry":
         result.sort(key=lambda r: r["industry"] or "")
     if order == "pe":
@@ -378,10 +393,12 @@ def ledger_input(ledger, account, at):
 
 
 def portfolio(book, ledger, account, primary, historical=False):
+    book = read_view(book)
     data = ledger_input(ledger, account, book.at)
     total = covered = 0
     at = data["ledger_cutoff"]
     directory = {(m["exchange"], m["code"]): m for m in mappings(book, at)}
+    pending = manual(book) if data["positions"] else []
     for row in data["positions"]:
         total += 1
         row.update(
@@ -403,14 +420,7 @@ def portfolio(book, ledger, account, primary, historical=False):
         row.update(security_id=sid, company_id=cid, identity=m, applicable_theses=views)
         if any(v["issues"] for v in views if not v["excluded"]):
             row["limitations"].append("material_counterexample_or_review")
-        runs = [
-            r
-            for r in valuation_rows(book, cid)
-            if r["data"]["security_id"] == sid and not r["data"]["historical"]
-        ]
-        latest = {}
-        for r in runs:
-            latest[r["data"]["analysis_level"]] = r
+        latest = _current_runs(book, cid, sid)
         if "L2" not in latest:
             row["limitations"].append("no_L2")
         selected = primary.get(sid)
@@ -425,7 +435,7 @@ def portfolio(book, ledger, account, primary, historical=False):
             row["limitations"].append("different_primary_thesis")
         row["open_reviews"] = [
             r["ref"]
-            for r in manual(book)
+            for r in pending
             if r["data"]["company_id"] == cid
             and (not r["decision"] or r["decision"]["data"]["outcome"] == "needs_followup")
         ]
@@ -474,9 +484,11 @@ def manual(book):
     return manual_reviews(book)
 
 
-def cockpit(book, ledger, account=None, queue="all", status="all"):
+def cockpit(book, ledger, account=None, queue="all", status="all", history_page=None):
+    from .holding_health import holding_health
     from .review_queue import review_queue
 
+    book = read_view(book)
     reviews = review_queue(book, queue, status, summary_only=True)
     register_utc_clock(ledger)
     accounts = {
@@ -488,20 +500,18 @@ def cockpit(book, ledger, account=None, queue="all", status="all"):
     if account is None and len(accounts) == 1:
         account = next(iter(accounts.values()))
     selected = portfolio(book, ledger, account, {}) if account else None
-    history = [
-        r
-        for r in book.rows("portfolio")
-        if selected
-        and r["data"]["account_ref"] == selected["account_ref"]
-        and r["data"]["ledger_store"] == selected["ledger_store"]
-    ]
-    return dict(
+    history, total, baseline = portfolio_history(book, selected, history_page)
+    result = dict(
+        history_page=history_page,
+        history_total=total,
+        health=holding_health(book, selected, baseline),
         as_of=book.at,
         accounts=list(accounts),
         portfolio=selected,
         history=history,
         **reviews,
         changes=[v for v in book.rows("thesis") if v["data"]["status"] in ("challenged", "falsified")],
-        opportunities=opportunities(book, unique=True)["cards"][:5],
+        opportunities=opportunities(book, unique=True, first=5)["cards"],
         monitoring_status="incomplete",
     )
+    return today_summary(result) if history_page is not None else result
