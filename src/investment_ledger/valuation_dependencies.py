@@ -93,13 +93,29 @@ def _fact_changes(book, cid, snap):
     return fields, issues
 
 
-def _quotes(book, market):
-    from .valuation_records import latest_quote
+def _quotes(book, market, classes, selected, valuation_at):
+    from .valuation_records import conflicting_shares, latest_quote
 
     changes = {}
     unit_changes = {}
     pe_changes = {}
     allocations = set()
+    # A peer missing FX at creation did not contribute to the frozen quote
+    # snapshot. Its later count evidence can still contradict the denominator.
+    own = market["quotes"].get(selected)
+    if own:
+        for sid in classes.keys() - {selected}:
+            # Include late witnesses for the original measurement even when
+            # superseded by a different close since then.
+            for cutoff in {valuation_at, book.at}:
+                try:
+                    peer = latest_quote(book, listing(book, sid, cutoff), cutoff)
+                except ValueError as exc:
+                    if str(exc) == "conflicting close":
+                        allocations.add("conflicting_close")
+                    continue
+                if conflicting_shares(own["quote"]["class_shares"], peer["data"]["class_shares"]):
+                    allocations.add("share_counts_changed")
     for sid, q in market["quotes"].items():
         reasons = changes[sid] = set()
         d = q["quote"]
@@ -114,7 +130,10 @@ def _quotes(book, market):
         price_only = shares_only = False
         try:
             current = latest_quote(book, d, book.at)
-            if current["data"]["class_shares"] != d["class_shares"]:
+            counts = d["class_shares"]
+            observed = current["data"]["class_shares"]
+            same_counts = counts.keys() == observed.keys() and not conflicting_shares(counts, observed)
+            if sid == selected and not same_counts:
                 allocations.add("share_counts_changed")
             if current["ref"] != q["approval"]["subject_ref"]:
                 reasons.add("new_market_data")
@@ -141,11 +160,11 @@ def _quotes(book, market):
                 )
                 price_only = (
                     same_basis and new["price"] != d["price"]
-                    and new["class_shares"] == d["class_shares"]
+                    and same_counts
                     and new["share_locator"] == d["share_locator"]
                 )
                 shares_only = (
-                    same_basis and new["class_shares"] != d["class_shares"]
+                    same_basis and not same_counts
                     and new["price"] == d["price"]
                     and new["price_locator"] == d["price_locator"]
                 )
@@ -224,7 +243,7 @@ def metric_status(book, data, snapshots, *, review=None):
         global_issues.add("identity_unavailable")
     fields, changed = _fact_changes(book, cid, f)
     classes, rights = _rights(book, data, market)
-    quotes, units, pe_changes, allocations = _quotes(book, market)
+    quotes, units, pe_changes, allocations = _quotes(book, market, classes, sid, data["valuation_at"])
     scenarios = result.get("cases")
     thesis = _theses(book, data) if scenarios else set()
     status = {}

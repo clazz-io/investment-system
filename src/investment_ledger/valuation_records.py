@@ -229,6 +229,11 @@ def market(book, m, at, currency, *, legacy=False):
     return dict(approval=approval, quote=d, fx=dec(fx))
 
 
+def conflicting_shares(counts, observed):
+    """A partial witness can contradict an allocation, but cannot complete one."""
+    return any(k not in counts or amount(counts[k]) != amount(v) for k, v in observed.items())
+
+
 def calculate(book, p, *, legacy=False):
     """Legacy selection is exclusively for replaying runs predating policy 2."""
     at = stamp(p["valuation_at"])
@@ -283,9 +288,7 @@ def calculate(book, p, *, legacy=False):
         if not complete or (not legacy and not equal_rights):
             gaps[sid] = "unknown rights or missing class shares"
         elif not legacy and any(
-            k not in counts or amount(counts[k]) != amount(v)
-            for q in ctx.values()
-            for k, v in q["quote"]["class_shares"].items()
+            conflicting_shares(counts, q["quote"]["class_shares"]) for q in ctx.values()
         ):
             gaps[sid] = "conflicting class shares"
         else:

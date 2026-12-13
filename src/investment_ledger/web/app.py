@@ -132,7 +132,7 @@ _COCKPIT_LABELS = {
     "issuer_market_cap": "集团总市值",
     "market_ev": "市场企业价值",
     "fcfe_yield": "股权自由现金流收益率",
-    "market_context_stale": "市场数据过期",
+    "market_context_stale": "市场数据过期，日历或报价待核对",
     "dependency_changed": "依赖版本已变化",
     "historical": "历史分析",
     "new_financial_data": "财务数据有更新",

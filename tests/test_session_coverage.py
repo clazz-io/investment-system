@@ -206,3 +206,59 @@ class SessionCoverage(ResearchCase):
             self.assertIn("证券基本 PE · 可用", page)
             self.assertIn("集团混合 PE · 待复核", page)
             self.assertIn("同一时点收盘价冲突", page)
+
+    @unittest.skipUnless(WEB_DEPS_AVAILABLE, "web extra")
+    def test_next_weekday_unknown_session(self):
+        from datetime import datetime, timedelta
+        from unittest.mock import patch
+        from fastapi.testclient import TestClient
+        from investment_ledger.app.ports import FixedClock
+        from investment_ledger.research_store import Book
+        from investment_ledger.web.app import create_app
+
+        t = datetime.fromisoformat(self.a["quote_at"]) + timedelta(days=1)
+        while t.weekday() > 4:
+            t += timedelta(days=1)
+        t = t.replace(hour=10, minute=0, second=0, microsecond=0)
+        self.assertEqual(0, self.c.execute("SELECT COUNT(*) FROM exchange_calendar").fetchone()[0])
+        self.assertFalse(Book(self.c, now()).rows("calendar_session"))
+        with patch("investment_ledger.web.app.SystemClock", return_value=FixedClock(t)):
+            app = create_app(db_path=self.path, bootstrap_token="fixture", read_only=True)
+        c = self.enterContext(TestClient(app, base_url="http://127.0.0.1:8787"))
+        c.post("/api/v1/session", json={"token": "fixture"}).raise_for_status()
+        r = c.get("/api/v1/research/valuations", params={"as_of": t.isoformat()})
+        r.raise_for_status()
+        first = [v for v in r.json() if v["data"]["analysis_level"] == "L1"]
+        self.assertEqual(2, len(first))
+        self.assertTrue(all(v["metric_status"]["gross_margin"]["usable"] for v in first))
+        prices = [v["metric_status"]["security_pe_basic"]["usable"] for v in first]
+        self.assertEqual([False, False], prices, "No proof the previous close is still current")
+        with patch("investment_ledger.cockpit_cli.SystemClock", return_value=FixedClock(t)):
+            rows = cli("valuation-list", "--db", self.path, "--as-of", t.isoformat())
+        self.assertEqual(r.json(), rows)
+        cards = c.get("/api/v1/research/opportunity-list", params={"unique": True, "order": "pe"})
+        self.assertEqual([None, None], [v["pe"] for v in cards.json()["cards"]])
+        page = c.get("/research/companies/" + self.a["security_id"])
+        self.assertIn("日历或报价待核对", page.text)
+        previous = c.get("/api/v1/research/valuations", params={"as_of": self.summary["before"]})
+        self.assertTrue(all(v["metric_status"]["security_pe_basic"]["usable"] for v in previous.json()))
+
+
+    def test_missing_session_earliest_close_and_verified_exception(self):
+        from datetime import datetime, timedelta
+
+        day = datetime.fromisoformat(self.h["quote_at"]) + timedelta(days=1)
+        while day.weekday() > 4:
+            day += timedelta(days=1)
+        noon = day.replace(hour=4)
+        def pe(at, index):
+            return self.row(at=at, index=index)["metric_status"]["security_pe_basic"]["usable"]
+        self.assertTrue(pe(noon - timedelta(seconds=1), 1))
+        self.assertFalse(pe(noon, 1))
+        self.assertTrue(pe(noon, 0))
+        self.assertFalse(pe(day.replace(hour=7), 0))
+        self.calendar("HKEX", 1, "16:00", day=day.date().isoformat())
+        self.assertTrue(pe(noon, 1))
+        self.assertFalse(pe(day.replace(hour=8), 1))
+        self.calendar("SZSE", 0, "", day=day.date().isoformat())
+        self.assertTrue(pe(day.replace(hour=10), 0))

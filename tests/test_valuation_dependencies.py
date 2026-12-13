@@ -19,6 +19,9 @@ from scripts.cockpit_demo import cli, now, run
 class ResearchCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        from tests.cockpit_clock import after_close
+
+        after_close(cls)
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
         cls.root = Path(tmp.name) / "fixture"
@@ -362,6 +365,65 @@ class Dependencies(ResearchCase):
         self.assertTrue(peer["cases.base.operating_ev"]["usable"])
         self.assertTrue(peer["security_pe_basic"]["usable"])
 
+    def test_existing_peer_later_close_cannot_hide_measurement_day_conflict(self):
+        self.reassess()
+        counts = {k: v + ".00" for k, v in self.h["class_shares"].items()}
+        self.market(dict(self.h, class_shares=counts), revision=True)
+        self.assertTrue(self.row(index=-1)["metric_status"]["cases.base.fair_price"]["usable"])
+        counts[self.h["security_id"]] = "200"
+        self.market(dict(self.h, class_shares=counts), revision=True)
+        newer = (datetime.fromisoformat(self.h["quote_at"]) + timedelta(seconds=1)).isoformat()
+        self.market(dict(self.h, quote_at=newer, coverage_until=newer, known_at=now()))
+        self.assertIn("conflicting class shares", self.preview()["market_gaps"].values())
+        states = self.row(index=-1)["metric_status"]
+        self.assertFalse(states["cases.base.fair_price"]["usable"])
+        self.assertTrue(states["cases.base.operating_ev"]["usable"])
+
+    def test_newly_eligible_peer_shares(self):
+        from investment_ledger.app.errors import AppError
+
+        peer = dict(self.h)
+        peer.pop("fx")
+        self.market(peer, revision=True)
+        self.reassess()
+        old = self.row(index=-1)
+        self.assertEqual("L2", old["data"]["analysis_level"])
+        self.assertIn("missing suitable FX", old["data"]["result"]["market_gaps"].values())
+        self.assertEqual("10", old["metric_status"]["cases.base.fair_price"]["value"])
+        self.assertTrue(old["usable"])
+        cutoff = now()
+        shares = dict(self.h["class_shares"])
+        shares[self.h["security_id"]] = "200"
+        self.market(dict(self.h, class_shares=shares), revision=True)
+        current = self.row(index=-1)
+        self.assertEqual(old, self.row(at=cutoff, index=-1))
+        self.assertEqual(old["data"], current["data"])
+        self.assertEqual(5, validate(self.c)["runs"])
+        self.assertIn("conflicting class shares", self.preview()["market_gaps"].values())
+        p = dict(current["data"]["request"], assumptions=current["assumptions"], as_of=now())
+        try:
+            preview = command(self.c, "valuation-run", p)
+        except AppError as exc:
+            self.assertIn("incomplete_market_context", str(exc))
+        else:
+            self.assertFalse(preview["metric_status"]["cases.base.fair_price"]["usable"])
+        status = current["metric_status"]
+        self.assertTrue(status["security_pe_basic"]["usable"])
+        self.assertTrue(status["cases.base.operating_ev"]["usable"])
+        self.assertEqual(
+            [False, False, False],
+            [current["usable"], status["cases.base.fair_price"]["usable"],
+             status["cases.base.margin"]["usable"]],
+            "New verified conflicting shares must invalidate the saved allocation",
+        )
+
+        # A second later close with matching counts cannot erase the conflict
+        # at the original measurement time.
+        newer = (datetime.fromisoformat(self.h["quote_at"]) + timedelta(seconds=1)).isoformat()
+        self.market(dict(self.h, quote_at=newer, coverage_until=newer, known_at=now()))
+        self.assertIn("conflicting class shares", self.preview()["market_gaps"].values())
+        self.assertFalse(self.row(index=-1)["metric_status"]["cases.base.fair_price"]["usable"])
+
     def test_model_revision_and_original_seals(self):
         before = self.row()
         book = Book(self.c, now())
@@ -447,3 +509,24 @@ class Dependencies(ResearchCase):
         row["data"]["result"]["metrics"]["security_pe_basic"] = "20"
         with self.assertRaisesRegex(ValueError, "digest mismatch"):
             replay(b, row)
+
+    def test_peer_added_with_same_counts_and_later_pending_conflict(self):
+        peer = dict(self.h)
+        peer.pop("fx")
+        self.market(peer, revision=True)
+        self.reassess()
+        original = self.row(index=-1)
+        self.market(self.h, revision=True)
+        self.assertTrue(self.row(index=-1)["metric_status"]["cases.base.fair_price"]["usable"])
+        cutoff = now()
+        counts = {**self.h["class_shares"], self.h["security_id"]: "200"}
+        ref = self.market(dict(self.h, class_shares=counts), revision=True, verified=False)
+        for step in (None, "verified", "revoked"):
+            if step:
+                self.verify(ref, step)
+            state = self.row(index=-1)["metric_status"]
+            self.assertFalse(state["cases.base.fair_price"]["usable"])
+            self.assertTrue(state["cases.base.operating_ev"]["usable"])
+            self.assertTrue(state["security_pe_basic"]["usable"])
+        self.assertEqual(original["data"], self.row(at=cutoff, index=-1)["data"])
+        self.assertTrue(self.row(at=cutoff, index=-1)["usable"])

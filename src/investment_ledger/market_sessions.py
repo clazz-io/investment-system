@@ -157,7 +157,10 @@ def later_close_due(book, quote):
         if session:
             if session["close"] and session["close"] <= book.at:
                 return True
-        elif date.weekday() < 5 and date < today:
-            # An undocumented weekday cannot extend a quote as a holiday.
-            return True
+        elif date.weekday() < 5:
+            # A missing session proves neither trading nor a holiday. Do not
+            # carry a price beyond the earliest possible local close (HK half day).
+            earliest = datetime.combine(date, time(12 if exchange == "HKEX" else 15), zone)
+            if stamp(earliest) <= book.at:
+                return True
     return False
