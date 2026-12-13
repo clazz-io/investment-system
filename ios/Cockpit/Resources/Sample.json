@@ -1,0 +1,384 @@
+{
+  "accountRef": "acc_f16d05ec",
+  "asOf": "2026-12-13T04:31:16.285476+00:00",
+  "coverage": {
+    "financial": 2,
+    "identity": 2,
+    "known": 3,
+    "l1": 2,
+    "l2": 0,
+    "margin": 0,
+    "revalue": 2
+  },
+  "history": [
+    {
+      "cutoff": "2026-12-13T03:59:53.482469+00:00",
+      "limitations": [
+        "snapshot_stale",
+        "unsupported_account_coverage",
+        "unverified_account"
+      ],
+      "positions": [
+        {
+          "boundVersion": 1,
+          "limitations": [],
+          "symbol": "000001",
+          "thesisStatus": "supported"
+        },
+        {
+          "boundVersion": 1,
+          "limitations": [],
+          "symbol": "00001.HK",
+          "thesisStatus": "supported"
+        },
+        {
+          "boundVersion": null,
+          "limitations": [
+            "identity_unverified"
+          ],
+          "symbol": "999999",
+          "thesisStatus": null
+        }
+      ],
+      "recordedAt": "2026-12-13T03:59:53.526621+00:00",
+      "snapshotDate": "2025-01-03"
+    }
+  ],
+  "historyTotal": 1,
+  "includesBalances": false,
+  "ledgerCutoff": "2026-12-12T15:59:59.999999+00:00",
+  "limitations": [
+    "snapshot_stale",
+    "unsupported_account_coverage",
+    "unverified_account"
+  ],
+  "nav": null,
+  "positions": [
+    {
+      "currency": "CNY",
+      "figures": [
+        {
+          "key": "security_pe_basic",
+          "reasons": [],
+          "usable": true,
+          "value": "20"
+        },
+        {
+          "key": "issuer_blended_pe",
+          "reasons": [],
+          "usable": true,
+          "value": "15"
+        },
+        {
+          "key": "gross_margin",
+          "reasons": [],
+          "usable": true,
+          "value": "0.4"
+        },
+        {
+          "key": "cash_after_capex",
+          "reasons": [],
+          "usable": true,
+          "value": "50"
+        },
+        {
+          "key": "fcfe",
+          "reasons": [],
+          "usable": true,
+          "value": "70"
+        }
+      ],
+      "financial": true,
+      "financialCurrency": "CNY",
+      "l1": "usable",
+      "l1At": "2026-12-11T08:00:00.000000+00:00",
+      "l2": "review",
+      "l2At": "2026-12-11T08:00:00.000000+00:00",
+      "limitations": [
+        "material_counterexample_or_review",
+        "valuation_review_required"
+      ],
+      "market": "SZSE",
+      "name": "澄屿精密",
+      "quantity": null,
+      "scenarios": [
+        {
+          "key": "bear",
+          "margin": {
+            "key": "cases.bear.margin",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "-3"
+          },
+          "price": {
+            "key": "cases.bear.fair_price",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "5"
+          }
+        },
+        {
+          "key": "base",
+          "margin": {
+            "key": "cases.base.margin",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "-1"
+          },
+          "price": {
+            "key": "cases.base.fair_price",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "10"
+          }
+        },
+        {
+          "key": "bull",
+          "margin": {
+            "key": "cases.bull.margin",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "-0.333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "price": {
+            "key": "cases.bull.fair_price",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "15"
+          }
+        }
+      ],
+      "symbol": "000001",
+      "theses": [
+        {
+          "boundVersion": 1,
+          "conditions": [
+            {
+              "claim": "新品放量后，订单与回款将同步改善。",
+              "falsifier": "连续两个报告期销量下滑，或应收增长持续超过收入增长。"
+            }
+          ],
+          "drivers": "新产品渗透率、终端销量与单机价值",
+          "due": "2027-03-31",
+          "issues": [
+            "material_counterexample"
+          ],
+          "risks": "客户去库存或竞争加剧，导致销量承压。",
+          "status": "challenged",
+          "title": "新品导入带动出货增长",
+          "version": 2
+        }
+      ],
+      "weight": null
+    },
+    {
+      "currency": "HKD",
+      "figures": [
+        {
+          "key": "security_pe_basic",
+          "reasons": [],
+          "usable": true,
+          "value": "10"
+        },
+        {
+          "key": "issuer_blended_pe",
+          "reasons": [],
+          "usable": true,
+          "value": "15"
+        },
+        {
+          "key": "gross_margin",
+          "reasons": [],
+          "usable": true,
+          "value": "0.4"
+        },
+        {
+          "key": "cash_after_capex",
+          "reasons": [],
+          "usable": true,
+          "value": "50"
+        },
+        {
+          "key": "fcfe",
+          "reasons": [],
+          "usable": true,
+          "value": "70"
+        }
+      ],
+      "financial": true,
+      "financialCurrency": "CNY",
+      "l1": "usable",
+      "l1At": "2026-12-11T08:00:00.000000+00:00",
+      "l2": "review",
+      "l2At": "2026-12-11T08:00:00.000000+00:00",
+      "limitations": [
+        "material_counterexample_or_review",
+        "valuation_review_required"
+      ],
+      "market": "HKEX",
+      "name": "澄屿精密",
+      "quantity": null,
+      "scenarios": [
+        {
+          "key": "bear",
+          "margin": {
+            "key": "cases.bear.margin",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "-1"
+          },
+          "price": {
+            "key": "cases.bear.fair_price",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "5.5"
+          }
+        },
+        {
+          "key": "base",
+          "margin": {
+            "key": "cases.base.margin",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "0"
+          },
+          "price": {
+            "key": "cases.base.fair_price",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "11"
+          }
+        },
+        {
+          "key": "bull",
+          "margin": {
+            "key": "cases.bull.margin",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "0.3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "price": {
+            "key": "cases.bull.fair_price",
+            "reasons": [
+              "thesis_review_required"
+            ],
+            "usable": false,
+            "value": "16.5"
+          }
+        }
+      ],
+      "symbol": "00001.HK",
+      "theses": [
+        {
+          "boundVersion": 1,
+          "conditions": [
+            {
+              "claim": "新品放量后，订单与回款将同步改善。",
+              "falsifier": "连续两个报告期销量下滑，或应收增长持续超过收入增长。"
+            }
+          ],
+          "drivers": "新产品渗透率、终端销量与单机价值",
+          "due": "2027-03-31",
+          "issues": [
+            "material_counterexample"
+          ],
+          "risks": "客户去库存或竞争加剧，导致销量承压。",
+          "status": "challenged",
+          "title": "新品导入带动出货增长",
+          "version": 2
+        }
+      ],
+      "weight": null
+    },
+    {
+      "currency": null,
+      "figures": [],
+      "financial": null,
+      "financialCurrency": null,
+      "l1": "unknown",
+      "l1At": null,
+      "l2": "unknown",
+      "l2At": null,
+      "limitations": [
+        "identity_unverified"
+      ],
+      "market": "SH",
+      "name": null,
+      "quantity": null,
+      "scenarios": [],
+      "symbol": "999999",
+      "theses": [],
+      "weight": null
+    }
+  ],
+  "priorities": [
+    {
+      "actions": {
+        "assumptions": [
+          "000001",
+          "00001.HK"
+        ],
+        "counterexample": [
+          "000001",
+          "00001.HK"
+        ],
+        "revalue": [
+          "000001",
+          "00001.HK"
+        ]
+      },
+      "changes": [
+        {
+          "after": "challenged",
+          "before": "supported",
+          "kind": "thesis",
+          "symbols": [],
+          "title": "新品导入带动出货增长"
+        },
+        {
+          "after": "review",
+          "before": "usable",
+          "kind": "l2",
+          "symbols": [
+            "000001",
+            "00001.HK"
+          ],
+          "title": null
+        }
+      ],
+      "name": "澄屿精密",
+      "notes": [
+        "出货量低于预期，需要复核增长假设，并核对 A、H 股估值。"
+      ],
+      "symbols": [
+        "000001",
+        "00001.HK"
+      ]
+    }
+  ],
+  "schemaVersion": 1,
+  "snapshotDate": "2025-01-03",
+  "state": "partial"
+}

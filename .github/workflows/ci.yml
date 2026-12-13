@@ -26,6 +26,13 @@ jobs:
         run: python scripts/demo.py
       - name: Check tracked publication content
         run: python scripts/check_repository.py
+      - name: Verify Swift reader and build the iOS Simulator app
+        if: matrix.os == 'macos-latest' && matrix.python == '3.13'
+        timeout-minutes: 12
+        env:
+          REQUIRE_IOS_BUILD: '1'
+          RUN_IPHONE_SIMULATOR: '1'
+        run: bash ios/verify.sh
 
   web:
     runs-on: ubuntu-latest

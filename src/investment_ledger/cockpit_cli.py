@@ -33,6 +33,7 @@ READS = (
     "thesis",
     "financial-snapshot",
     "context-export",
+    "mobile-export",
     "cockpit",
     "research-check",
     "evidence-list",
@@ -62,8 +63,12 @@ def register(commands, holdings):
             p.add_argument("--as-of")
         if n == "company-profile":
             p.add_argument("--security", required=True)
-        if n == "cockpit":
-            p.add_argument("--account")
+        if n == "mobile-export":
+            p.add_argument(
+                "--include-balances", action="store_true", help="include private account NAV, share counts and weights"
+            )
+        if n in ("cockpit", "mobile-export"):
+            p.add_argument("--account", required=n == "mobile-export")
             p.add_argument("--research-db", type=Path)
         if n in ("thesis", "evidence-original", "filing-check"):
             p.add_argument("--id", required=True)
@@ -76,7 +81,7 @@ def register(commands, holdings):
         if n == "pool-convert":
             p.add_argument("--pool", required=True)
             p.add_argument("--version", required=True, type=int)
-        if n in ("context-export", "pool-convert", "evidence-original"):
+        if n in ("mobile-export", "context-export", "pool-convert", "evidence-original"):
             p.add_argument("--output", type=Path, required=True)
         if n == "opportunity-list":
             p.add_argument("--page", type=int, default=1)
@@ -157,6 +162,14 @@ def execute(a):
             return inspect_store(conn) if n == "migration-check" else validate(conn)
         now = SystemClock().now()
         b = Book(conn, cutoff(a.as_of, now))
+        if n == "mobile-export":
+            from .app.queries.mobile import mobile_snapshot
+
+            data = encode(mobile_snapshot(b, ledger, a.account, a.include_balances)).encode()
+            if len(data) > 8 << 20:
+                raise ValueError("mobile snapshot exceeds 8 MiB")
+            write(a.output, data)
+            return dict(status="exported", bytes=len(data), as_of=b.at, includes_balances=a.include_balances)
         if n == "company-profile":
             return query.company(b, a.security)
         if n == "opportunity-list":

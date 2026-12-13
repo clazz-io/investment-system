@@ -37,3 +37,11 @@ htmlcov/
 .vscode/
 .obsidian/
 .superpowers/
+
+# Native mobile builds and private offline transfers
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.mobile.json
+*.ipa
+*.xcarchive/

@@ -4,12 +4,15 @@ This is a guardrail, not a substitute for reviewing every staged diff.
 """
 
 import argparse
+import hashlib
 from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
 
 PRIVATE_ROOTS = {'data', 'private', 'reports', 'backups', '.venv', '.obsidian', '.superpowers'}
+# Only this reviewed synthetic file may use the mobile snapshot format.
+SAMPLE_SHA256 = '3116385165f9036f64e61f77a3bc715504bd166845eb5de38bdad00b32cd5f4e'
 SECRET_PATTERNS = (
     re.compile(r'(?:ghp_|github_pat_|sk-)[A-Za-z0-9_\-]{20,}'),
     re.compile(r'-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----'),
@@ -43,6 +46,7 @@ def main():
         private = path.parts[0] in PRIVATE_ROOTS and name != 'data/README.md'
         private |= '.env' == path.name or path.name.startswith('.env.') and path.name != '.env.example'
         private |= bool(re.search(r'\.(?:sqlite\w*|db)(?:-[\w]+)?$', path.name))
+        private |= path.name.lower().endswith('.mobile.json')
         private |= path.suffix.lower() in {'.xlsx', '.xls', '.zip', '.gz', '.tar'}
         private |= path.suffix.lower() == '.csv' and path.parts[:2] != ('examples', 'synthetic')
         private |= any(label in name for label in ('广发', '易淘金'))
@@ -50,6 +54,12 @@ def main():
             issues.append((name, 'private/generated path is in the Git index'))
             continue
         content = git('cat-file', 'blob', object_id).decode('utf-8', errors='replace')
+        if content.lstrip().startswith('{') and all(f'"{key}"' in content for key in (
+            'schemaVersion', 'accountRef', 'includesBalances', 'positions', 'ledgerCutoff'
+        )):
+            if (name != 'ios/Cockpit/Resources/Sample.json'
+                    or hashlib.sha256(content.encode()).hexdigest() != SAMPLE_SHA256):
+                issues.append((name, 'private mobile snapshot in staged content'))
         if LOCAL_PATH.search(content):
             issues.append((name, 'machine-local path is in staged content'))
         if any(pattern.search(content) for pattern in SECRET_PATTERNS):

@@ -582,6 +582,19 @@ ledger web --db "$D/account.sqlite3" --research-db "$D/research.sqlite3" --resea
 
 工作台仅接受登录会话中的表单，上传原件上限 32 MiB。预览票据限原会话，15 分钟内有效。进程最多缓存 32 份、合计约 64 MiB 的候选输入，超限淘汰最早项。重启进程或票据过期后须重新预览。保存重试用同一票据返回原回执。详见 [R1.1 自验记录](acceptance/R1.1.md)。
 
+## iOS 离线快照
+
+沿用上方合成演练的 `D`。每次导出使用新文件名。
+
+```sh
+ledger research mobile-export --db "$D/account.sqlite3" --research-db "$D/research.sqlite3" \
+  --account fixture --output "$D/example.mobile.json"
+```
+
+从 [iOS 应用](../ios/README.md)顶部「切换快照」选择该文件。账本与研究在同一库时可省略 `--research-db`。可用 `--as-of` 指定带时区的历史研究截止，账本仍按既有交易日规则读取。默认不导出净值、数量和权重。确需显示时增加 `--include-balances`，账户覆盖不可靠时净值与权重仍为未知。
+
+导出只接受一个明确的账户，输出上限 8 MiB，以 0600 权限新建。即使未导出金额，证券、公司、研究文本与复核原因仍属隐私。快照为未加密的 JSON，请存放在私有目录，勿提交或分享。该文件仅供阅读，完整冻结上下文仍用 `context-export`，恢复仍按备份流程执行。
+
 ## R1 研究操作
 
 脚本按真实命令解析器依次运行，目录下带序号的 JSON 为本次请求样本，包含库内生成的 ID、版本及截止。换库必须重新取得对应引用。示例中的自动确认只用于合成演练。一般操作先人工读预览，再以同一输入确认。新命令均在 `ledger research` 下。

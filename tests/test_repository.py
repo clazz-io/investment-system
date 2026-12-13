@@ -86,6 +86,25 @@ class RepositoryTests(unittest.TestCase):
             self.assertFalse(source.exists())
             self.assertFalse(target.exists())
 
+    def test_mobile_export_cannot_be_staged_as_a_normal_json_file(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            subprocess.run(['git', 'init', '-q', str(root)], check=True)
+            (root / 'renamed.json').write_text(
+                '{"schemaVersion":1,"accountRef":"acc_00000000","positions":[],'
+                '"includesBalances":false,"ledgerCutoff":"synthetic"}'
+            )
+            (root / 'fixture.mobile.json').write_text('{}')
+            sample = root / 'ios/Cockpit/Resources/Sample.json'
+            sample.parent.mkdir(parents=True)
+            sample.write_bytes((root / 'renamed.json').read_bytes())
+            subprocess.run(['git', '-C', temp, 'add', '.'], check=True)
+            blocked = self.run_script('check_repository.py', '--root', root)
+            self.assertNotEqual(0, blocked.returncode)
+            self.assertIn('renamed.json', blocked.stdout)
+            self.assertIn('fixture.mobile.json', blocked.stdout)
+            self.assertIn('Sample.json', blocked.stdout)
+
     def test_publication_guard_reads_index_not_working_copy(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
